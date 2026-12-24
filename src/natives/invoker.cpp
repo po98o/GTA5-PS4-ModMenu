@@ -140,11 +140,10 @@ bool Invoker::HookNative(uint64_t hash, NativeHandler hook_fn, NativeHandler* or
 
 void Invoker::RestoreNative(uint64_t hash, NativeHandler orig_fn) {
     if (!orig_fn) return;
-    NativeHandler* slotTK-8VBB-A9RW = FindSlot(TranslateHash(hash));
+    NativeHandler* slot = FindSlot(TranslateHash(hash));
     if (slot) {
         *slot = orig_fn;
     }
 }
 
 } // namespace Natives
- 
