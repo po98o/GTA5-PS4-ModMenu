@@ -223,7 +223,7 @@ constexpr VehicleEntry kCat2[] = {
     { "Tornado5", "tornado5" },
     { "Tornado6", "tornado6" },
     { "Turismo2", "turismo2" },
-    { "Viseris", "viseris" },
+    { "Viseris", "visers" },
     { "Z190", "z190" },
     { "Zion3", "zion3" },
     { "Ztype", "ztype" },
@@ -348,7 +348,6 @@ constexpr VehicleEntry kCat4[] = {
     { "Zhaba", "zhaba" },
     { "Winky", "winky" },
     { "Verus", "verus" },
-    { "Yosemite3", "yosemite3" },
     { "Patriot3", "patriot3" },
     { "Draugur", "draugur" },
 };
@@ -1341,8 +1340,8 @@ void UpdateHazard(Natives::Vehicle veh) {
     static bool was_on = false;
     if (!g_hazard && !was_on) return;
 
-    // 500ms ON / 500ms OFF
-    const int timer = MISC::GET_GAME_TIMER() % 1000;
+    // 500ms ON / 500ms OFF (تم تبديل GET_GAME_TIMER بـ GET_FRAME_COUNT)
+    const int timer = (MISC::GET_FRAME_COUNT() * 16) % 1000;
     const bool on = g_hazard && (timer < 500);
 
     Call(0x78004905636369DFULL, veh, 0, on);
@@ -1691,5 +1690,4 @@ void ResetAll() {
     MISC::SET_TIME_SCALE(1.0f);
 }
 
-} // namespace Features
- 
+} // namespace Features 
