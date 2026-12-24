@@ -902,7 +902,6 @@ void ProcessPendingVehicleSpawn() {
             PED::SET_PED_INTO_VEHICLE(ped, veh, -1);
         }
         VEHICLE::SET_VEHICLE_ENGINE_ON(veh, true, true, false);
-        MenuUI::Toast("~g~Vehicle spawned.");
     }
     STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(model);
 }
@@ -1130,11 +1129,107 @@ void RenderWeaponsMenu() {
     MenuUI::EndFrame(nullptr);
 }
 
+// ---- Scripts, tint and fly mode (1.56 hashes) ----
+bool g_flames = false;
+bool g_drift = false;
+bool g_car_jump = false;
+bool g_flying = false;
+Natives::Entity g_fly_ent = 0;
+
+template <typename... A>
+void Call(uint64_t hash, A... args) { Natives::Invoker::Invoke<void>(hash, args...); }
+
+bool Pressed(int control) { return PAD::IS_DISABLED_CONTROL_PRESSED(0, control); }
+bool JustPressed(int control) { return PAD::IS_DISABLED_CONTROL_JUST_PRESSED(0, control); }
+
+void TintVehicle() {
+    const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
+    if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
+        MenuUI::Toast("~y~Get in a vehicle first.");
+        return;
+    }
+    const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+    VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
+    Call(0xFE620ED8E0A3C209ULL, veh, 1);  // SET_VEHICLE_WINDOW_TINT (black)
+}
+
+void TintOption() {
+    if (MenuUI::Option("Tint Vehicle", "Black tint on all windows.")) TintVehicle();
+}
+
+void Backfire(Natives::Vehicle veh) {
+    Call(0xEBEE7DC21AB44EC9ULL, "core");  // REQUEST_NAMED_PTFX_ASSET
+    if (!Natives::Invoker::Invoke<bool>(0x939D49C9FAA8139AULL, "core")) return;
+    static constexpr const char* kBones[] = { "exhaust", "exhaust_2", "exhaust_3", "exhaust_4" };
+    for (const char* name : kBones) {
+        const int bone = Natives::Invoker::Invoke<int>(0x365DC1E8054AF31AULL, veh, name);
+        if (bone < 0) continue;
+        Call(0xD03F4780B97A39AEULL, "core");  // USE_PARTICLE_FX_ASSET
+        Call(0x73F69F74011DDBCAULL, "veh_backfire", veh, 0.0f, 0.0f, 0.0f,
+             0.0f, 0.0f, 0.0f, bone, 1.4f, false, false, false);
+    }
+}
+
+void SetCollision(Natives::Entity ent, bool on) { Call(0x44C48AC14D3C09EDULL, ent, on, true); }
+
+void UpdateFly(Natives::Ped ped) {
+    // L3 (209) + Square (203) toggles flying.
+    if ((Pressed(209) && JustPressed(203)) || (Pressed(203) && JustPressed(209))) {
+        g_flying = !g_flying;
+        if (!g_flying && g_fly_ent) SetCollision(g_fly_ent, true);
+        g_fly_ent = 0;
+    }
+    if (!g_flying) return;
+
+    const Natives::Entity ent = PED::IS_PED_IN_ANY_VEHICLE(ped, false)
+        ? PED::GET_VEHICLE_PED_IS_IN(ped, false) : ped;
+    if (ent != g_fly_ent) {
+        if (g_fly_ent) SetCollision(g_fly_ent, true);
+        g_fly_ent = ent;
+    }
+    SetCollision(ent, false);
+
+    const Natives::Vector3 rot =
+        Natives::Invoker::Invoke<Natives::PaddedVector3>(0xD84A545408A3099AULL, 2).ToVec3();
+    const float pitch = rot.x * 0.0174533f;
+    const float yaw = rot.z * 0.0174533f;
+    const float fx = -__builtin_sinf(yaw) * __builtin_cosf(pitch);
+    const float fy = __builtin_cosf(yaw) * __builtin_cosf(pitch);
+    const float fz = __builtin_sinf(pitch);
+    const float speed = Pressed(208) ? 4.0f : 1.0f;  // R2 = faster
+    const float move = (Pressed(32) ? speed : 0.0f) - (Pressed(33) ? speed : 0.0f);
+    const float side = (Pressed(35) ? speed : 0.0f) - (Pressed(34) ? speed : 0.0f);
+
+    Natives::Vector3 p = ENTITY::GET_ENTITY_COORDS(ent, true);
+    p.x += fx * move + __builtin_cosf(yaw) * side;
+    p.y += fy * move + __builtin_sinf(yaw) * side;
+    p.z += fz * move;
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ent, p.x, p.y, p.z, true, true, true);
+    Call(0x1AB7223AC0702871ULL, ent, 0.0f, 0.0f, 0.0f);          // no velocity
+    Call(0xCF39804E8C88080EULL, ent, 0.0f, 0.0f, rot.z, 2, true);  // face camera
+}
+
+void ApplyScripts(Natives::Ped ped) {
+    UpdateFly(ped);
+    if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return;
+    const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+    Call(0xF8EC8E90E8D24CA7ULL, veh, g_drift);  // SET_VEHICLE_REDUCE_GRIP
+    if (g_flames && MISC::GET_FRAME_COUNT() % 3 == 0) Backfire(veh);
+    if (g_car_jump && !g_flying && JustPressed(210)) {  // R3
+        ENTITY::APPLY_FORCE_TO_ENTITY(veh, 1, 0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f,
+                                      0, false, true, true, false, true);
+    }
+}
+
 void RenderVehiclesMenu() {
     MenuUI::BeginFrame("mksr", "VEHICLES");
     const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
 
     MenuUI::SubmenuLink("Vehicle Spawner", MenuUI::SubmenuId::VehicleSpawner, "Browse and spawn vehicles by class.");
+    TintOption();
+    MenuUI::Toggle("Exhaust Flames", g_flames, "Fire from the exhaust.");
+    MenuUI::Toggle("Drift Mode", g_drift, "Low grip for drifting.");
+    MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
     if (MenuUI::Option("Repair & Wash Vehicle")) {
         if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
@@ -1166,6 +1261,7 @@ void RenderVehicleSpawner() {
     const int cat_count = static_cast<int>(sizeof(kVehicleCategories) / sizeof(kVehicleCategories[0]));
     for (int i = 0; i < cat_count; ++i) {
         if (MenuUI::SubmenuLink(kVehicleCategories[i].name, MenuUI::SubmenuId::VehicleSpawnList)) {
+            if (MenuUI::GetState().vehicle_cat != i) MenuUI::GetState().option_index = 0;
             MenuUI::GetState().vehicle_cat = i;
         }
     }
@@ -1174,7 +1270,7 @@ void RenderVehicleSpawner() {
 
 // Favorites are saved on the console so they survive restarts.
 constexpr const char* kFavPath = "/data/GoldHEN/mksr_favorites.txt";
-constexpr int kMaxFav = 64;
+constexpr int kMaxFav = 700;
 constexpr int kFavLen = 32;
 char g_fav[kMaxFav][kFavLen];
 int  g_fav_count = 0;
@@ -1238,23 +1334,34 @@ bool RowSelected() {
     return MenuUI::GetState().option_count - 1 == MenuUI::GetState().option_index;
 }
 
+bool DoublePress(const char* key) {
+    static const char* last = nullptr;
+    static int last_frame = 0;
+    const int now = MISC::GET_FRAME_COUNT();
+    const bool twice = last == key && now - last_frame < 30;
+    last = twice ? nullptr : key;
+    last_frame = now;
+    return twice;
+}
+
 void RenderFavorites() {
     LoadFavorites();
     MenuUI::BeginFrame("mksr", "FAVORITE");
+    TintOption();
     for (int i = 0; i < g_fav_count; ++i) {
         char label[kFavLen];
         std::snprintf(label, sizeof(label), "%s", g_fav[i]);
         if (label[0] >= 'a' && label[0] <= 'z') label[0] -= 32;
-        if (MenuUI::Option(label, "X: Spawn | Left: Remove")) {
+        if (MenuUI::Option(label, "X: Spawn | Left x2: Remove")) {
             QueueVehicleSpawn(g_fav[i]);
         }
-        if (RowSelected() && MenuUI::GetState().just_pressed_left) {
+        if (RowSelected() && MenuUI::GetState().just_pressed_left && DoublePress(g_fav[i])) {
             RemoveFavorite(i);
             break;
         }
     }
     if (g_fav_count == 0) {
-        MenuUI::Option("Empty", "In any vehicle list press Right to add.");
+        MenuUI::Option("Empty", "In any vehicle list press Right twice to add.");
     }
     MenuUI::EndFrame(nullptr);
 }
@@ -1267,10 +1374,10 @@ void RenderVehicleSpawnList() {
     MenuUI::BeginFrame("mksr", kVehicleCategories[cat].name);
     for (int i = 0; i < kVehicleCategories[cat].count; ++i) {
         const auto& entry = kVehicleCategories[cat].items[i];
-        if (MenuUI::Option(entry.display, "X: Spawn | Right: Add to Favorite")) {
+        if (MenuUI::Option(entry.display, "X: Spawn | Right x2: Favorite")) {
             QueueVehicleSpawn(entry.model);
         }
-        if (RowSelected() && MenuUI::GetState().just_pressed_right) {
+        if (RowSelected() && MenuUI::GetState().just_pressed_right && DoublePress(entry.model)) {
             AddFavorite(entry.model);
         }
     }
@@ -1299,6 +1406,17 @@ void RenderTeleportMenu() {
     MenuUI::EndFrame(nullptr);
 }
 
+void RenderWeatherMenu() {
+    MenuUI::BeginFrame("mksr", "WEATHER");
+    static constexpr const char* kAll[] = { "EXTRASUNNY", "CLEAR", "CLOUDS", "SMOG", "FOGGY",
+        "OVERCAST", "RAIN", "THUNDER", "CLEARING", "NEUTRAL", "SNOW", "BLIZZARD",
+        "SNOWLIGHT", "XMAS", "HALLOWEEN" };
+    for (const char* w : kAll) {
+        if (MenuUI::Option(w, "Press X to apply.")) MISC::SET_WEATHER_TYPE_NOW_PERSIST(w);
+    }
+    MenuUI::EndFrame(nullptr);
+}
+
 void RenderWorldMenu() {
     MenuUI::BeginFrame("mksr", "WORLD & TIME");
 
@@ -1314,11 +1432,7 @@ void RenderWorldMenu() {
         CLOCK::PAUSE_CLOCK(g_settings.freeze_time);
     }
 
-    static constexpr const char* kWeathers[] = { "EXTRASUNNY", "CLEAR", "CLOUDS", "FOGGY", "THUNDER", "XMAS" };
-    static int weather_idx = 0;
-    if (MenuUI::ListOption("Weather", kWeathers, 6, weather_idx, "Changes current weather immediately.")) {
-        MISC::SET_WEATHER_TYPE_NOW_PERSIST(kWeathers[weather_idx]);
-    }
+    MenuUI::SubmenuLink("Weather", MenuUI::SubmenuId::Weather, "All weather types.");
 
     if (MenuUI::Toggle("World Blackout", g_settings.blackout)) {
         GRAPHICS::SET_ARTIFICIAL_LIGHTS_STATE(g_settings.blackout);
@@ -1342,20 +1456,12 @@ void RenderSettingsMenu() {
     MenuUI::BeginFrame("mksr", "SETTINGS");
     auto& st = MenuUI::GetState();
 
-    static constexpr const char* kThemeNames[] = { "mksr", "Neon Cyan", "Crimson Red", "Emerald Green" };
-    MenuUI::ListOption("Menu Theme", kThemeNames, 4, st.theme_index);
-
     static constexpr const char* kKeybinds[] = { "L1 + Right", "Right + Square", "R1 + Square" };
     MenuUI::ListOption("Open Keybind", kKeybinds, 3, st.keybind_index);
 
     if (MenuUI::Option("Reset All Mods")) {
         ResetAll();
         MenuUI::Toast("~y~All active mods reset.");
-    }
-    if (MenuUI::Option("Unload / Disable Menu", "Safely restores original game hook.")) {
-        ResetAll();
-        st.current_menu = MenuUI::SubmenuId::Closed;
-        RequestMenuUnhook();
     }
     MenuUI::EndFrame(nullptr);
 }
@@ -1373,6 +1479,7 @@ void Tick() {
     ApplyPerFramePlayerMods(player, ped);
     ApplyPerFrameWeaponMods(player, ped);
     ApplyPerFrameVehicleMods(ped);
+    ApplyScripts(ped);
 
     if (g_settings.freeze_time) {
         CLOCK::SET_CLOCK_TIME(g_frozen_hour, 0, 0);
@@ -1389,7 +1496,7 @@ void RenderMenu() {
             MenuUI::SubmenuLink("Favorite",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
             MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
-            MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Themes, keybinds, safe unload.");
+            MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Keybinds and reset.");
             MenuUI::EndFrame(nullptr);
             break;
         case MenuUI::SubmenuId::Self:             RenderSelfMenu(); break;
@@ -1399,6 +1506,7 @@ void RenderMenu() {
         case MenuUI::SubmenuId::VehicleSpawnList: RenderVehicleSpawnList(); break;
         case MenuUI::SubmenuId::Favorites:        RenderFavorites(); break;
         case MenuUI::SubmenuId::Teleport:         RenderTeleportMenu(); break;
+        case MenuUI::SubmenuId::Weather:          RenderWeatherMenu(); break;
         case MenuUI::SubmenuId::World:            RenderWorldMenu(); break;
         case MenuUI::SubmenuId::Settings:         RenderSettingsMenu(); break;
         default: break;
