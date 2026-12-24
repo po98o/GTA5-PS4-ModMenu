@@ -14,7 +14,8 @@ enum class SubmenuId : int {
     VehicleSpawnList,
     Teleport,
     World,
-    Settings
+    Settings,
+    Favorites
 };
 
 struct Color {
