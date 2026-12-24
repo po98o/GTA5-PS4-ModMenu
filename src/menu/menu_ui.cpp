@@ -1,3 +1,4 @@
+#include "natives/invoker.hpp"
 #include "menu/menu_ui.hpp"
 
 #include <cstdio>
@@ -376,6 +377,13 @@ bool SubmenuLink(const char* label, SubmenuId target, const char* desc) {
 }
 
 void Tick() {
+    // No menu on loading screens, black screens or character switching.
+    if (Natives::Invoker::Invoke<bool>(0xDCE42B3C644D1A4EULL) ||
+        Natives::Invoker::Invoke<bool>(0x15CCE8886267624FULL) ||
+        Natives::Invoker::Invoke<bool>(0x3555462DB47B7AB1ULL)) {
+        g_state.current_menu = SubmenuId::Closed;
+        return;
+    }
     HandleNavigationInput();
     if (g_state.current_menu != SubmenuId::Closed) {
         Features::RenderMenu();
