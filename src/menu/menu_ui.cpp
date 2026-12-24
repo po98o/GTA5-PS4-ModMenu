@@ -101,6 +101,8 @@ void DisableConflictingControls() {
     }
 }
 
+int g_saved[24] = {};           // cursor position per menu
+
 void HandleNavigationInput() {
     ++g_state.frame_counter;
     g_state.just_pressed_select = false;
@@ -110,10 +112,11 @@ void HandleNavigationInput() {
     if (CheckToggleComboPressed()) {
         if (g_state.current_menu == SubmenuId::Closed) {
             g_state.history_depth = 0;
-            g_state.option_index  = 0;
+            g_state.option_index  = g_saved[static_cast<int>(SubmenuId::Main)];
             g_state.current_menu  = SubmenuId::Main;
             PlayUiSound("YES");
         } else {
+            g_saved[static_cast<int>(g_state.current_menu)] = g_state.option_index;
             g_state.current_menu  = SubmenuId::Closed;
             PlayUiSound("BACK");
         }
@@ -238,24 +241,29 @@ void Toast(const char* msg) {
     HUD::END_TEXT_COMMAND_THEFEED_POST_TICKER(false, false);
 }
 
+SubmenuId g_frame_menu{};
+
 void OpenSubmenu(SubmenuId id) {
+    g_saved[static_cast<int>(g_state.current_menu)] = g_state.option_index;
     if (g_state.history_depth < 8) {
         g_state.history[g_state.history_depth++] = g_state.current_menu;
     }
     g_state.current_menu = id;
-    g_state.option_index = 0;
+    g_state.option_index = g_saved[static_cast<int>(id)];
 }
 
 void GoBack() {
     if (g_state.history_depth > 0) {
+        g_saved[static_cast<int>(g_state.current_menu)] = g_state.option_index;
         g_state.current_menu = g_state.history[--g_state.history_depth];
-        g_state.option_index = 0;
+        g_state.option_index = g_saved[static_cast<int>(g_state.current_menu)];
     } else {
         g_state.current_menu = SubmenuId::Closed;
     }
 }
 
 void BeginFrame(const char* title, const char* subtitle) {
+    g_frame_menu       = g_state.current_menu;
     g_current_title    = title;
     g_current_subtitle = subtitle;
     g_active_desc      = nullptr;
@@ -263,7 +271,7 @@ void BeginFrame(const char* title, const char* subtitle) {
 }
 
 void EndFrame(const char* active_desc) {
-    if (g_state.option_count > 0 && g_state.option_index >= g_state.option_count) {
+    if (g_state.current_menu == g_frame_menu && g_state.option_count > 0 && g_state.option_index >= g_state.option_count) {
         g_state.option_index = g_state.option_count - 1;
     }
 
@@ -274,8 +282,8 @@ void EndFrame(const char* active_desc) {
     } else {
         DrawRect(kMenuX, kHeaderY, kMenuWidth, kHeaderH, t.accent);
     }
-    DrawText(g_current_title ? g_current_title : "mksr",
-             kMenuX, kHeaderY - 0.022f, 0.70f, t.header_text, 1, true, false);
+    DrawText("mksr / AlRuwaili",
+             kMenuX, kHeaderY - 0.026f, 0.62f, t.header_text, 7, true, false);
 
     const float sub_y = kHeaderY + (kHeaderH * 0.5f) + (kSubBarH * 0.5f);
     DrawRect(kMenuX, sub_y, kMenuWidth, kSubBarH, {10, 10, 12, 235});
@@ -363,4 +371,3 @@ void Tick() {
 }
 
 } // namespace MenuUI
- 
