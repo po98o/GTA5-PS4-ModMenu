@@ -1238,13 +1238,70 @@ void DrawSpeedometer(Natives::Vehicle veh) {
     SpeedoText(info, 0.861f, 0.909f, 0.24f);
 }
 
+bool g_speedo_fest = false;
+bool g_pop_sound = true;
+
+int Rand(int lo, int hi) {
+    static uint32_t seed = 0x1234567u;
+    seed = seed * 1103515245u + 12345u + static_cast<uint32_t>(MISC::GET_FRAME_COUNT());
+    return lo + static_cast<int>((seed >> 16) % static_cast<uint32_t>(hi - lo + 1));
+}
+
+// Exhaust pops: short random bursts, mostly when lifting off the gas.
+void UpdatePops(Natives::Vehicle veh) {
+    static int left = 0, next = 0;
+    static bool was_gas = false;
+    const int now = MISC::GET_FRAME_COUNT();
+    const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
+    const bool moving = ENTITY::GET_ENTITY_SPEED(veh) > 8.0f;
+
+    if (left == 0) {
+        if (was_gas && !gas && moving) {
+            left = Rand(2, 5);
+            next = now + Rand(2, 6);
+        } else if (gas && moving && now >= next) {
+            left = Rand(1, 2);
+        }
+    }
+    was_gas = gas;
+    if (left == 0 || now < next) return;
+
+    Backfire(veh);
+    if (g_pop_sound) {
+        const Natives::Vector3 p =
+            ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
+        // ADD_EXPLOSION: tiny bullet pop, no damage, invisible, audible.
+        Call(0xD2FD15A3D9DEE4CCULL, p.x, p.y, p.z, 18, 0.0f, true, true, 0.0f, true);
+    }
+    --left;
+    next = now + (left > 0 ? Rand(3, 9) : Rand(60, 150));
+}
+
+// MotorFest-style: big number with a segmented speed bar.
+void DrawFestSpeedometer(Natives::Vehicle veh) {
+    static char speed[8];
+    const int kmh = static_cast<int>(ENTITY::GET_ENTITY_SPEED(veh) * 3.6f + 0.5f);
+    std::snprintf(speed, sizeof(speed), "%d", kmh);
+    GRAPHICS::DRAW_RECT(0.915f, 0.900f, 0.11f, 0.070f, 0, 0, 0, 140);
+    SpeedoText(speed, 0.867f, 0.862f, 0.60f);
+    SpeedoText("KM/H", 0.935f, 0.885f, 0.24f);
+    for (int i = 0; i < 12; ++i) {
+        const bool lit = kmh > i * 25;
+        const bool red = i >= 9;
+        GRAPHICS::DRAW_RECT(0.8685f + i * 0.0085f, 0.922f, 0.0065f, 0.012f,
+                            lit ? (red ? 255 : 40) : 90, lit ? (red ? 60 : 220) : 90,
+                            lit ? (red ? 60 : 255) : 90, lit ? 245 : 150);
+    }
+}
+
 void ApplyScripts(Natives::Ped ped) {
     UpdateFly(ped);
     if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return;
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
     if (g_speedo) DrawSpeedometer(veh);
+    if (g_speedo_fest) DrawFestSpeedometer(veh);
     Call(0xF8EC8E90E8D24CA7ULL, veh, g_drift);  // SET_VEHICLE_REDUCE_GRIP
-    if (g_flames && MISC::GET_FRAME_COUNT() % 3 == 0) Backfire(veh);
+    if (g_flames) UpdatePops(veh);
     if (g_car_jump && !g_flying && JustPressed(210)) {  // R3
         ENTITY::APPLY_FORCE_TO_ENTITY(veh, 1, 0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f,
                                       0, false, true, true, false, true);
@@ -1259,7 +1316,9 @@ void RenderVehiclesMenu() {
     TintOption();
     MenuUI::Toggle("Exhaust Flames", g_flames, "Fire from the exhaust.");
     MenuUI::Toggle("Drift Mode", g_drift, "Low grip for drifting.");
-    MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.");
+    if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
+    if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
+    MenuUI::Toggle("Pop Sound", g_pop_sound, "Sound for exhaust flames.");
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
     if (MenuUI::Option("Repair & Wash Vehicle")) {
