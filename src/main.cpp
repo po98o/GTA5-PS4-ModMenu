@@ -25,7 +25,6 @@ namespace {
 volatile bool          g_running          = false;
 volatile bool          g_unhook_requested = false;
 Natives::NativeHandler g_orig_tick_native = nullptr;
-Detour                 g_tick_detour{};
 OrbisPthread           g_init_thread      = 0;
 
 bool IsTargetGtaTitle(const char* title_id) {
@@ -56,11 +55,13 @@ void GameTickHook(Natives::scrNativeCallContext* ctx) {
     }
 
     if (__atomic_load_n(&g_unhook_requested, __ATOMIC_ACQUIRE)) {
-        Detour_RestoreFunction(&g_tick_detour);
-        g_orig_tick_native = nullptr;
+        Natives::Invoker::RestoreNative(Config::kActiveProfile.tick_hook_native_hash, g_orig_tick_native);
         PS4::Notify("%s disabled.", Config::kPluginName);
         return;
     }
+
+    // Stay idle while the game is still booting / loading.
+    if (sceKernelGetProcessTime() < 90000000ULL) return;
 
     static int s_last_frame = -1;
     const int cur_frame = MISC::GET_FRAME_COUNT();
@@ -107,14 +108,12 @@ void* InitWorker(void*) {
         return nullptr;
     }
 
-    Detour_Construct(&g_tick_detour, DetourMode_x64);
-    g_orig_tick_native = reinterpret_cast<Natives::NativeHandler>(
-        Detour_DetourFunction(&g_tick_detour,
-                              reinterpret_cast<uint64_t>(tick_handler),
-                              reinterpret_cast<void*>(&GameTickHook)));
-
-    if (!g_orig_tick_native) {
-        PS4::Notify("%s: Failed to detour game tick (%s).",
+    // Swap the table pointer instead of patching game code.
+    g_orig_tick_native = tick_handler;
+    if (!Natives::Invoker::HookNative(Config::kActiveProfile.tick_hook_native_hash,
+                                      &GameTickHook, nullptr)) {
+        g_orig_tick_native = nullptr;
+        PS4::Notify("%s: Failed to hook game tick (%s).",
                     Config::kPluginName, Config::kActiveProfile.label);
         return nullptr;
     }
@@ -150,8 +149,7 @@ extern "C" int module_stop(size_t argc, const void* args) {
 
     __atomic_store_n(&g_running, false, __ATOMIC_RELEASE);
     if (g_orig_tick_native) {
-        Detour_RestoreFunction(&g_tick_detour);
-        g_orig_tick_native = nullptr;
+        Natives::Invoker::RestoreNative(Config::kActiveProfile.tick_hook_native_hash, g_orig_tick_native);
     }
     return 0;
 }
