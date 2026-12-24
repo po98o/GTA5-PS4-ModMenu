@@ -1163,6 +1163,8 @@ void TintOption() {
     if (MenuUI::Option("Tint Vehicle", "Black tint on all windows.")) TintVehicle();
 }
 
+int Rand(int lo, int hi);
+
 void Backfire(Natives::Vehicle veh) {
     Call(0xEBEE7DC21AB44EC9ULL, "core");  // REQUEST_NAMED_PTFX_ASSET
     if (!Natives::Invoker::Invoke<bool>(0x939D49C9FAA8139AULL, "core")) return;
@@ -1172,7 +1174,7 @@ void Backfire(Natives::Vehicle veh) {
         if (bone < 0) continue;
         Call(0xD03F4780B97A39AEULL, "core");  // USE_PARTICLE_FX_ASSET
         Call(0x73F69F74011DDBCAULL, "veh_backfire", veh, 0.0f, 0.0f, 0.0f,
-             0.0f, 0.0f, 0.0f, bone, 1.4f, false, false, false);
+             0.0f, 0.0f, 0.0f, bone, Rand(18, 28) * 0.1f, false, false, false);
     }
 }
 
@@ -1263,24 +1265,26 @@ void UpdatePops(Natives::Vehicle veh) {
 
     if (left == 0) {
         if (was_gas && !gas && moving) {
-            left = Rand(2, 5);
-            next = now + Rand(2, 6);
+            left = Rand(6, 12);
+            next = now + Rand(1, 3);
         } else if (gas && moving && now >= next) {
-            left = Rand(1, 2);
+            left = Rand(2, 4);
         }
     }
     was_gas = gas;
     if (left == 0 || now < next) return;
 
     Backfire(veh);
+    const Natives::Vector3 p =
+        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
+    // DRAW_LIGHT_WITH_RANGE: orange flash behind the car.
+    Call(0x748651DF4DA0A890ULL, p.x, p.y, p.z, 255, 130, 30, 4.5f, 6.0f);
     if (g_pop_sound) {
-        const Natives::Vector3 p =
-            ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
         // ADD_EXPLOSION: tiny bullet pop, no damage, invisible, audible.
         Call(0xD2FD15A3D9DEE4CCULL, p.x, p.y, p.z, 18, 0.0f, true, true, 0.0f, true);
     }
     --left;
-    next = now + (left > 0 ? Rand(3, 9) : Rand(60, 150));
+    next = now + (left > 0 ? Rand(4, 8) : Rand(45, 110));
 }
 
 // Round dial: rev scale 0-9, gear, speed. Gear and revs are estimated from speed.
@@ -1683,3 +1687,4 @@ void ResetAll() {
 }
 
 } // namespace Features
+ 
