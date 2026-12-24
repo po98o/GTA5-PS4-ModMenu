@@ -1014,6 +1014,8 @@ void ApplyPerFrameWeaponMods(Natives::Player player, Natives::Ped ped) {
     }
 }
 
+bool g_flying = false;  // fly mode (L3 + Square)
+
 void ApplyPerFrameVehicleMods(Natives::Ped ped) {
     PED::SET_PED_CONFIG_FLAG(ped, 32 /* PED_FLAG_CAN_FLY_THRU_WINDSCREEN */, !g_settings.seatbelt);
 
@@ -1024,7 +1026,12 @@ void ApplyPerFrameVehicleMods(Natives::Ped ped) {
     ENTITY::SET_ENTITY_INVINCIBLE(veh, g_settings.veh_god_mode);
     VEHICLE::SET_VEHICLE_GRAVITY(veh, !g_settings.no_veh_gravity);
 
-    if (g_settings.horn_boost && PAD::IS_CONTROL_PRESSED(0, 86 /* L3 Horn */)) {
+    // The L3 press used to fly or land never boosts; release L3 to arm it again.
+    static bool horn_blocked = false;
+    const bool horn = PAD::IS_CONTROL_PRESSED(0, 86 /* L3 Horn */);
+    if (g_flying || PAD::IS_DISABLED_CONTROL_PRESSED(0, 203 /* Square */)) horn_blocked = true;
+    else if (!horn) horn_blocked = false;
+    if (g_settings.horn_boost && horn && !horn_blocked) {
         VEHICLE::SET_VEHICLE_FORWARD_SPEED(veh, 65.0f);
     }
 
@@ -1133,7 +1140,6 @@ void RenderWeaponsMenu() {
 bool g_flames = false;
 bool g_drift = false;
 bool g_car_jump = false;
-bool g_flying = false;
 Natives::Entity g_fly_ent = 0;
 
 template <typename... A>
@@ -1277,27 +1283,70 @@ void UpdatePops(Natives::Vehicle veh) {
     next = now + (left > 0 ? Rand(3, 9) : Rand(60, 150));
 }
 
-// MotorFest-style: big number with a segmented speed bar.
+// Round dial: rev scale 0-9, gear, speed. Gear and revs are estimated from speed.
+void DialPoint(float deg, float radius, float& x, float& y) {
+    const float a = deg * 0.0174533f;
+    x = 0.905f + __builtin_sinf(a) * radius * 0.5625f;  // 16:9 screen
+    y = 0.845f - __builtin_cosf(a) * radius;
+}
+
 void DrawFestSpeedometer(Natives::Vehicle veh) {
-    static char speed[8];
-    const int kmh = static_cast<int>(ENTITY::GET_ENTITY_SPEED(veh) * 3.6f + 0.5f);
-    std::snprintf(speed, sizeof(speed), "%d", kmh);
-    GRAPHICS::DRAW_RECT(0.915f, 0.900f, 0.11f, 0.070f, 0, 0, 0, 140);
-    SpeedoText(speed, 0.867f, 0.862f, 0.60f);
-    SpeedoText("KM/H", 0.935f, 0.885f, 0.24f);
-    for (int i = 0; i < 12; ++i) {
-        const bool lit = kmh > i * 25;
-        const bool red = i >= 9;
-        GRAPHICS::DRAW_RECT(0.8685f + i * 0.0085f, 0.922f, 0.0065f, 0.012f,
-                            lit ? (red ? 255 : 40) : 90, lit ? (red ? 60 : 220) : 90,
-                            lit ? (red ? 60 : 255) : 90, lit ? 245 : 150);
+    static constexpr float kGear[] = { 0.0f, 40.0f, 75.0f, 115.0f, 160.0f, 215.0f, 400.0f };
+    static constexpr const char* kNum[] = { "0","1","2","3","4","5","6","7","8","9" };
+    const float kmh = ENTITY::GET_ENTITY_SPEED(veh) * 3.6f;
+    int gear = 1;
+    while (gear < 6 && kmh >= kGear[gear]) ++gear;
+    float revs = 2.0f + 6.0f * (kmh - kGear[gear - 1]) / (kGear[gear] - kGear[gear - 1]);
+    if (kmh < 2.0f) revs = 1.0f;
+    if (revs > 9.0f) revs = 9.0f;
+
+    constexpr float r = 0.085f;
+    constexpr int kSlices = 24;
+    for (int i = 0; i < kSlices; ++i) {  // round dark face
+        const float dy = -r + (i + 0.5f) * (2.0f * r / kSlices);
+        const float w = 2.0f * __builtin_sqrtf(r * r - dy * dy) * 0.5625f;
+        GRAPHICS::DRAW_RECT(0.905f, 0.845f + dy, w, 2.0f * r / kSlices, 10, 10, 14, 185);
     }
+    float x, y;
+    for (int i = 0; i <= 45; ++i) {  // outer arc
+        const float v = i * 0.2f;
+        const bool lit = v <= revs, red = v >= 7.0f;
+        if (!lit && !red) continue;
+        DialPoint(-130.0f + v * 28.9f, r * 0.91f, x, y);
+        GRAPHICS::DRAW_RECT(x, y, 0.0034f, 0.006f, red ? 225 : 240, red ? 40 : 230,
+                            red ? 55 : 40, 255);
+    }
+    for (int i = 0; i < 10; ++i) {
+        DialPoint(-130.0f + i * 28.9f, r * 0.70f, x, y);
+        SpeedoText(kNum[i], x - 0.0025f, y - 0.011f, 0.24f);
+    }
+    static char g[4];
+    static char sp[8];
+    std::snprintf(g, sizeof(g), "%d", gear);
+    std::snprintf(sp, sizeof(sp), "%d", static_cast<int>(kmh + 0.5f));
+    const float digits = kmh >= 99.5f ? 3.0f : kmh >= 9.5f ? 2.0f : 1.0f;
+    SpeedoText(g, 0.901f, 0.815f, 0.52f);
+    SpeedoText(sp, 0.905f - digits * 0.006f, 0.862f, 0.62f);
+    SpeedoText("KM/H", 0.896f, 0.903f, 0.20f);
+}
+
+// Hazard lights: both indicators blinking.
+bool g_hazard = false;
+
+void UpdateHazard(Natives::Vehicle veh) {
+    static bool was_on = false;
+    if (!g_hazard && !was_on) return;
+    const bool on = g_hazard && (MISC::GET_FRAME_COUNT() / 15) % 2 == 0;
+    Call(0x78004905636369DFULL, veh, 0, on);
+    Call(0x78004905636369DFULL, veh, 1, on);
+    was_on = g_hazard;
 }
 
 void ApplyScripts(Natives::Ped ped) {
     UpdateFly(ped);
     if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return;
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+    UpdateHazard(veh);
     if (g_speedo) DrawSpeedometer(veh);
     if (g_speedo_fest) DrawFestSpeedometer(veh);
     Call(0xF8EC8E90E8D24CA7ULL, veh, g_drift);  // SET_VEHICLE_REDUCE_GRIP
@@ -1318,6 +1367,7 @@ void RenderVehiclesMenu() {
     MenuUI::Toggle("Drift Mode", g_drift, "Low grip for drifting.");
     if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
     if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
+    MenuUI::Toggle("Hazard Lights", g_hazard, "Warning flashers.");
     MenuUI::Toggle("Pop Sound", g_pop_sound, "Sound for exhaust flames.");
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
@@ -1338,7 +1388,6 @@ void RenderVehiclesMenu() {
     MenuUI::Toggle("Rainbow Paint", g_settings.rainbow_paint);
     MenuUI::Toggle("Seatbelt", g_settings.seatbelt, "Prevents flying through windshield.");
     MenuUI::Toggle("No Vehicle Gravity", g_settings.no_veh_gravity);
-    MenuUI::Toggle("Speedometer HUD", g_settings.speedometer);
     MenuUI::EndFrame(nullptr);
 }
 
@@ -1634,4 +1683,3 @@ void ResetAll() {
 }
 
 } // namespace Features
- 
