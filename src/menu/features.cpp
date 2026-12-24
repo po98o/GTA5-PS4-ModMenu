@@ -1334,15 +1334,20 @@ void DrawFestSpeedometer(Natives::Vehicle veh) {
     SpeedoText("KM/H", 0.896f, 0.903f, 0.20f);
 }
 
-// Hazard lights: both indicators blinking.
+// Hazard lights: both indicators blinking (real-time timing).
 bool g_hazard = false;
 
 void UpdateHazard(Natives::Vehicle veh) {
     static bool was_on = false;
     if (!g_hazard && !was_on) return;
-    const bool on = g_hazard && (MISC::GET_FRAME_COUNT() / 15) % 2 == 0;
+
+    // 500ms ON / 500ms OFF
+    const int timer = MISC::GET_GAME_TIMER() % 1000;
+    const bool on = g_hazard && (timer < 500);
+
     Call(0x78004905636369DFULL, veh, 0, on);
     Call(0x78004905636369DFULL, veh, 1, on);
+
     was_on = g_hazard;
 }
 
