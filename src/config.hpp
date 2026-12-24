@@ -25,12 +25,12 @@ struct PatchProfile {
 
 #if defined(GTAV_PATCH_155)
 inline constexpr PatchProfile kActiveProfile{
-    "1.55",
-    "55 48 89 E5 41 56 53 4C 8D 35 ? ? ? ? 49 8B 9E 30 05 00 00",
+    "1.56",
+    nullptr,
     10,
     14,
-    0x00000000, // 1.55 offset disabled for 1.56 test
-    0xF25D331DC2627BBCULL
+    0x03DF7680,            // 1.56 table
+    0x99DFE4CAC19D527FULL  // IS_PLAYER_ONLINE 1.56
 };
 #elif defined(GTAV_PATCH_146)
 inline constexpr PatchProfile kActiveProfile{
