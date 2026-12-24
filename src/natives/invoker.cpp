@@ -69,25 +69,34 @@ constexpr HashPair kCrossmap[] = {
     { 0, 0 }
 };
 
-scrNativeRegistration** GetTableBuckets() {
-    return reinterpret_cast<scrNativeRegistration**>(g_native_table);
+// 1.56 node: next @0x00 (key @0x08), handlers[7] @0x10,
+// count @0x48/0x4C, hashes @0x54 + i*16 (key @ +8). Encrypted.
+inline uint32_t Read32(uintptr_t addr) {
+    return *reinterpret_cast<const uint32_t*>(addr);
 }
 
-scrNativeRegistration* FindSlot(uint64_t hash, uint32_t& out_index) {
+inline uint64_t Decrypt64(uintptr_t addr, uintptr_t base, uintptr_t key_addr) {
+    const uint32_t key = static_cast<uint32_t>(base) ^ Read32(key_addr);
+    const uint64_t lo = Read32(addr) ^ key;
+    const uint64_t hi = Read32(addr + 4) ^ key;
+    return lo | (hi << 32);
+}
+
+NativeHandler* FindSlot(uint64_t hash) {
     if (!g_native_table) return nullptr;
 
-    scrNativeRegistration** buckets = GetTableBuckets();
-    scrNativeRegistration* node = buckets[hash & 0xFF];
+    uintptr_t node = reinterpret_cast<uintptr_t*>(g_native_table)[hash & 0xFF];
 
     for (int depth = 0; node && depth < 512; ++depth) {
-        const uint32_t count = node->numEntries & 0xFF;
+        const uint32_t count = static_cast<uint32_t>(node + 0x48)
+                             ^ Read32(node + 0x48) ^ Read32(node + 0x4C);
         for (uint32_t i = 0; i < count && i < 7; ++i) {
-            if (node->hashes[i] == hash) {
-                out_index = i;
-                return node;
+            const uintptr_t h = node + 0x54 + i * 16;
+            if (Decrypt64(h, h, h + 8) == hash) {
+                return reinterpret_cast<NativeHandler*>(node + 0x10) + i;
             }
         }
-        node = reinterpret_cast<scrNativeRegistration*>(node->nextRegistration);
+        node = Decrypt64(node, node, node + 8);
     }
     return nullptr;
 }
@@ -113,30 +122,27 @@ uint64_t Invoker::TranslateHash(uint64_t hash) {
 }
 
 NativeHandler Invoker::GetHandler(uint64_t hash) {
-    uint32_t idx = 0;
-    scrNativeRegistration* node = FindSlot(hash, idx);
-    return node ? node->handlers[idx] : nullptr;
+    NativeHandler* slot = FindSlot(hash);
+    return slot ? *slot : nullptr;
 }
 
 bool Invoker::HookNative(uint64_t hash, NativeHandler hook_fn, NativeHandler* orig_out) {
-    uint32_t idx = 0;
-    scrNativeRegistration* node = FindSlot(TranslateHash(hash), idx);
-    if (!node || !node->handlers[idx]) {
+    NativeHandler* slot = FindSlot(TranslateHash(hash));
+    if (!slot || !*slot) {
         return false;
     }
     if (orig_out) {
-        *orig_out = node->handlers[idx];
+        *orig_out = *slot;
     }
-    node->handlers[idx] = hook_fn;
+    *slot = hook_fn;
     return true;
 }
 
 void Invoker::RestoreNative(uint64_t hash, NativeHandler orig_fn) {
     if (!orig_fn) return;
-    uint32_t idx = 0;
-    scrNativeRegistration* node = FindSlot(TranslateHash(hash), idx);
-    if (node) {
-        node->handlers[idx] = orig_fn;
+    NativeHandler* slot = FindSlot(TranslateHash(hash));
+    if (slot) {
+        *slot = orig_fn;
     }
 }
 
