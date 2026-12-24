@@ -4,7 +4,7 @@
 
 namespace Config {
 
-constexpr const char* kPluginName    = "GTAV_GoldHEN_Menu";
+constexpr const char* kPluginName    = "mksr";
 constexpr const char* kPluginAuthor  = "CustomPRX";
 constexpr const char* kPluginVersion = "1.0.0";
 constexpr uint32_t    kPluginVerHex  = 0x01000000;
