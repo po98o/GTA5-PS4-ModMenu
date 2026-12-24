@@ -1209,10 +1209,40 @@ void UpdateFly(Natives::Ped ped) {
     Call(0xCF39804E8C88080EULL, ent, 0.0f, 0.0f, rot.z, 2, true);  // face camera
 }
 
+bool g_speedo = false;
+
+// Small speedometer (based on ManoLy Speedometer).
+void SpeedoText(const char* text, float x, float y, float scale) {
+    HUD::SET_TEXT_FONT(4);
+    HUD::SET_TEXT_SCALE(scale, scale);
+    HUD::SET_TEXT_COLOUR(255, 255, 255, 255);
+    HUD::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
+    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
+    HUD::END_TEXT_COMMAND_DISPLAY_TEXT(x, y);
+}
+
+void DrawSpeedometer(Natives::Vehicle veh) {
+    const int kmh = static_cast<int>(ENTITY::GET_ENTITY_SPEED(veh) * 3.6f + 0.5f);
+    const int heading = static_cast<int>(ENTITY::GET_ENTITY_HEADING(veh) + 0.5f);
+    const float alt = Natives::Invoker::Invoke<float>(0x2399A6E4929050EEULL, veh);
+    const float vz = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xE5741C6B6539231FULL, veh).ToVec3().z;
+    static char speed[24];
+    static char info[64];
+    std::snprintf(speed, sizeof(speed), "%d KM/H", kmh);
+    std::snprintf(info, sizeof(info), "HDG %03d  ALT %d  V/S %d",
+                  heading, static_cast<int>(alt), static_cast<int>(vz * 3.6f));
+
+    GRAPHICS::DRAW_RECT(0.915f, 0.905f, 0.12f, 0.062f, 14, 10, 30, 190);
+    GRAPHICS::DRAW_RECT(0.915f, 0.872f, 0.12f, 0.004f, 150, 110, 255, 240);
+    SpeedoText(speed, 0.861f, 0.875f, 0.42f);
+    SpeedoText(info, 0.861f, 0.909f, 0.24f);
+}
+
 void ApplyScripts(Natives::Ped ped) {
     UpdateFly(ped);
     if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return;
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+    if (g_speedo) DrawSpeedometer(veh);
     Call(0xF8EC8E90E8D24CA7ULL, veh, g_drift);  // SET_VEHICLE_REDUCE_GRIP
     if (g_flames && MISC::GET_FRAME_COUNT() % 3 == 0) Backfire(veh);
     if (g_car_jump && !g_flying && JustPressed(210)) {  // R3
@@ -1229,6 +1259,7 @@ void RenderVehiclesMenu() {
     TintOption();
     MenuUI::Toggle("Exhaust Flames", g_flames, "Fire from the exhaust.");
     MenuUI::Toggle("Drift Mode", g_drift, "Low grip for drifting.");
+    MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.");
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
     if (MenuUI::Option("Repair & Wash Vehicle")) {
