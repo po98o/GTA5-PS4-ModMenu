@@ -1,6 +1,7 @@
 #include "menu/features.hpp"
 
 #include <cstdio>
+#include <cstring>
 
 #include "menu/menu_ui.hpp"
 #include "natives/invoker.hpp"
@@ -1052,7 +1053,7 @@ void ApplyPerFrameVehicleMods(Natives::Ped ped) {
 }
 
 void RenderSelfMenu() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "SELF / PLAYER");
+    MenuUI::BeginFrame("mksr", "SELF / PLAYER");
     const Natives::Player player = PLAYER::PLAYER_ID();
     const Natives::Ped ped       = PLAYER::PLAYER_PED_ID();
 
@@ -1101,7 +1102,7 @@ void RenderSelfMenu() {
 }
 
 void RenderWeaponsMenu() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "WEAPONS");
+    MenuUI::BeginFrame("mksr", "WEAPONS");
     const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
 
     if (MenuUI::Option("Give All Weapons", "Grants all Story Mode weapons with full ammo.")) {
@@ -1130,7 +1131,7 @@ void RenderWeaponsMenu() {
 }
 
 void RenderVehiclesMenu() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "VEHICLES");
+    MenuUI::BeginFrame("mksr", "VEHICLES");
     const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
 
     MenuUI::SubmenuLink("Vehicle Spawner", MenuUI::SubmenuId::VehicleSpawner, "Browse and spawn vehicles by class.");
@@ -1157,7 +1158,7 @@ void RenderVehiclesMenu() {
 }
 
 void RenderVehicleSpawner() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "VEHICLE SPAWNER");
+    MenuUI::BeginFrame("mksr", "VEHICLE SPAWNER");
     MenuUI::Toggle("Spawn Inside Vehicle", g_settings.spawn_inside);
     MenuUI::Toggle("Spawn Max Upgraded", g_settings.spawn_maxed);
     MenuUI::Toggle("Delete Previous Spawned", g_settings.delete_prev_veh);
@@ -1171,23 +1172,113 @@ void RenderVehicleSpawner() {
     MenuUI::EndFrame(nullptr);
 }
 
+// Favorites are saved on the console so they survive restarts.
+constexpr const char* kFavPath = "/data/GoldHEN/mksr_favorites.txt";
+constexpr int kMaxFav = 64;
+constexpr int kFavLen = 32;
+char g_fav[kMaxFav][kFavLen];
+int  g_fav_count = 0;
+bool g_fav_loaded = false;
+
+int FindFavorite(const char* model) {
+    for (int i = 0; i < g_fav_count; ++i) {
+        if (std::strcmp(g_fav[i], model) == 0) return i;
+    }
+    return -1;
+}
+
+void LoadFavorites() {
+    if (g_fav_loaded) return;
+    g_fav_loaded = true;
+    std::FILE* f = std::fopen(kFavPath, "r");
+    if (!f) return;
+    char line[kFavLen];
+    while (g_fav_count < kMaxFav && std::fgets(line, sizeof(line), f)) {
+        line[std::strcspn(line, "\r\n")] = '\0';
+        if (line[0] && FindFavorite(line) < 0) {
+            std::strcpy(g_fav[g_fav_count++], line);
+        }
+    }
+    std::fclose(f);
+}
+
+bool SaveFavorites() {
+    std::FILE* f = std::fopen(kFavPath, "w");
+    if (!f) return false;
+    for (int i = 0; i < g_fav_count; ++i) {
+        std::fputs(g_fav[i], f);
+        std::fputs("\n", f);
+    }
+    return std::fclose(f) == 0;
+}
+
+void AddFavorite(const char* model) {
+    LoadFavorites();
+    if (FindFavorite(model) >= 0) {
+        MenuUI::Toast("Already in Favorite.");
+        return;
+    }
+    if (g_fav_count >= kMaxFav) {
+        MenuUI::Toast("~r~Favorite is full.");
+        return;
+    }
+    std::snprintf(g_fav[g_fav_count++], kFavLen, "%s", model);
+    MenuUI::Toast(SaveFavorites() ? "~g~Added to Favorite." : "~r~Added, but could not save.");
+}
+
+void RemoveFavorite(int index) {
+    for (int i = index; i + 1 < g_fav_count; ++i) {
+        std::strcpy(g_fav[i], g_fav[i + 1]);
+    }
+    --g_fav_count;
+    MenuUI::Toast(SaveFavorites() ? "Removed from Favorite." : "~r~Could not save.");
+}
+
+bool RowSelected() {
+    return MenuUI::GetState().option_count - 1 == MenuUI::GetState().option_index;
+}
+
+void RenderFavorites() {
+    LoadFavorites();
+    MenuUI::BeginFrame("mksr", "FAVORITE");
+    for (int i = 0; i < g_fav_count; ++i) {
+        char label[kFavLen];
+        std::snprintf(label, sizeof(label), "%s", g_fav[i]);
+        if (label[0] >= 'a' && label[0] <= 'z') label[0] -= 32;
+        if (MenuUI::Option(label, "X: Spawn | Left: Remove")) {
+            QueueVehicleSpawn(g_fav[i]);
+        }
+        if (RowSelected() && MenuUI::GetState().just_pressed_left) {
+            RemoveFavorite(i);
+            break;
+        }
+    }
+    if (g_fav_count == 0) {
+        MenuUI::Option("Empty", "In any vehicle list press Right to add.");
+    }
+    MenuUI::EndFrame(nullptr);
+}
+
 void RenderVehicleSpawnList() {
     const int cat_count = static_cast<int>(sizeof(kVehicleCategories) / sizeof(kVehicleCategories[0]));
     int cat = MenuUI::GetState().vehicle_cat;
     if (cat < 0 || cat >= cat_count) cat = 0;
 
-    MenuUI::BeginFrame("GOLDHEN MENU", kVehicleCategories[cat].name);
+    MenuUI::BeginFrame("mksr", kVehicleCategories[cat].name);
     for (int i = 0; i < kVehicleCategories[cat].count; ++i) {
         const auto& entry = kVehicleCategories[cat].items[i];
-        if (MenuUI::Option(entry.display, "Press X to spawn.")) {
+        if (MenuUI::Option(entry.display, "X: Spawn | Right: Add to Favorite")) {
             QueueVehicleSpawn(entry.model);
+        }
+        if (RowSelected() && MenuUI::GetState().just_pressed_right) {
+            AddFavorite(entry.model);
         }
     }
     MenuUI::EndFrame(nullptr);
 }
 
 void RenderTeleportMenu() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "TELEPORT");
+    MenuUI::BeginFrame("mksr", "TELEPORT");
     if (MenuUI::Option("Teleport to Waypoint", "Warps to your active map marker.")) {
         TeleportToWaypoint();
     }
@@ -1209,7 +1300,7 @@ void RenderTeleportMenu() {
 }
 
 void RenderWorldMenu() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "WORLD & TIME");
+    MenuUI::BeginFrame("mksr", "WORLD & TIME");
 
     if (MenuUI::Option("Advance +1 Hour")) {
         CLOCK::SET_CLOCK_TIME((CLOCK::GET_CLOCK_HOURS() + 1) % 24, 0, 0);
@@ -1248,10 +1339,10 @@ void RenderWorldMenu() {
 }
 
 void RenderSettingsMenu() {
-    MenuUI::BeginFrame("GOLDHEN MENU", "SETTINGS");
+    MenuUI::BeginFrame("mksr", "SETTINGS");
     auto& st = MenuUI::GetState();
 
-    static constexpr const char* kThemeNames[] = { "GoldHEN Gold", "Neon Cyan", "Crimson Red", "Emerald Green" };
+    static constexpr const char* kThemeNames[] = { "mksr", "Neon Cyan", "Crimson Red", "Emerald Green" };
     MenuUI::ListOption("Menu Theme", kThemeNames, 4, st.theme_index);
 
     static constexpr const char* kKeybinds[] = { "L1 + Right", "Right + Square", "R1 + Square" };
@@ -1291,10 +1382,11 @@ void Tick() {
 void RenderMenu() {
     switch (MenuUI::GetState().current_menu) {
         case MenuUI::SubmenuId::Main:
-            MenuUI::BeginFrame("GOLDHEN MENU", "MAIN MENU");
+            MenuUI::BeginFrame("mksr", "MAIN MENU");
             MenuUI::SubmenuLink("Self / Player",   MenuUI::SubmenuId::Self,     "God mode, wanted level, speed, cash.");
             MenuUI::SubmenuLink("Weapons",         MenuUI::SubmenuId::Weapons,  "All weapons, infinite ammo, fun guns.");
             MenuUI::SubmenuLink("Vehicles",        MenuUI::SubmenuId::Vehicles, "Spawner, upgrades, boost, rainbow.");
+            MenuUI::SubmenuLink("Favorite",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
             MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
             MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Themes, keybinds, safe unload.");
@@ -1305,6 +1397,7 @@ void RenderMenu() {
         case MenuUI::SubmenuId::Vehicles:         RenderVehiclesMenu(); break;
         case MenuUI::SubmenuId::VehicleSpawner:   RenderVehicleSpawner(); break;
         case MenuUI::SubmenuId::VehicleSpawnList: RenderVehicleSpawnList(); break;
+        case MenuUI::SubmenuId::Favorites:        RenderFavorites(); break;
         case MenuUI::SubmenuId::Teleport:         RenderTeleportMenu(); break;
         case MenuUI::SubmenuId::World:            RenderWorldMenu(); break;
         case MenuUI::SubmenuId::Settings:         RenderSettingsMenu(); break;
@@ -1343,3 +1436,4 @@ void ResetAll() {
 }
 
 } // namespace Features
+ 
