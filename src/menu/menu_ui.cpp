@@ -152,6 +152,12 @@ void HandleNavigationInput() {
     g_state.just_pressed_left   = pressed_or_held(kCtrlFrontendLeft);
     g_state.just_pressed_right  = pressed_or_held(kCtrlFrontendRight);
     g_state.just_pressed_select = PAD::IS_DISABLED_CONTROL_JUST_PRESSED(0, kCtrlFrontendAccept);
+    // Short gap between two X presses so one tap never counts twice.
+    static int last_select = -100;
+    if (g_state.just_pressed_select) {
+        if (g_state.frame_counter - last_select < 3) g_state.just_pressed_select = false;
+        else last_select = g_state.frame_counter;
+    }
 
     if (g_state.just_pressed_left || g_state.just_pressed_right) {
         g_state.last_nav_tick = g_state.frame_counter;
@@ -242,6 +248,7 @@ void Toast(const char* msg) {
 }
 
 SubmenuId g_frame_menu{};
+SubmenuId g_last_left{};        // only the last section left keeps its cursor
 
 void OpenSubmenu(SubmenuId id) {
     g_saved[static_cast<int>(g_state.current_menu)] = g_state.option_index;
@@ -249,12 +256,17 @@ void OpenSubmenu(SubmenuId id) {
         g_state.history[g_state.history_depth++] = g_state.current_menu;
     }
     g_state.current_menu = id;
-    g_state.option_index = g_saved[static_cast<int>(id)];
+    g_state.option_index = (id == g_last_left) ? g_saved[static_cast<int>(id)] : 0;
+    // Consume the press so a row drawn later this frame cannot also fire.
+    g_state.just_pressed_select = false;
+    g_state.just_pressed_left   = false;
+    g_state.just_pressed_right  = false;
 }
 
 void GoBack() {
     if (g_state.history_depth > 0) {
         g_saved[static_cast<int>(g_state.current_menu)] = g_state.option_index;
+        g_last_left = g_state.current_menu;
         g_state.current_menu = g_state.history[--g_state.history_depth];
         g_state.option_index = g_saved[static_cast<int>(g_state.current_menu)];
     } else {
@@ -371,3 +383,4 @@ void Tick() {
 }
 
 } // namespace MenuUI
+ 
