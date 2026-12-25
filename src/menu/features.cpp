@@ -1981,18 +1981,6 @@ Natives::Vehicle CurrentVehicle() {
     return PED::GET_VEHICLE_PED_IS_IN(ped, false);
 }
 
-// Rear bumper: hit it, then smooth the dents. Fallen parts should stay off.
-Natives::Vehicle g_bumper_veh = 0;
-int g_bumper_frame = 0;
-
-void UpdateBumperFix() {
-    if (!g_bumper_veh || MISC::GET_FRAME_COUNT() < g_bumper_frame) return;
-    if (ENTITY::DOES_ENTITY_EXIST(g_bumper_veh)) {
-        Call(0x1D1124C855316790ULL, g_bumper_veh);  // SET_VEHICLE_DEFORMATION_FIXED
-    }
-    g_bumper_veh = 0;
-}
-
 void RenderTuningMenu() {
     MenuUI::BeginFrame("mksr", "TUNING");
     const Natives::Vehicle veh = CurrentVehicle();
@@ -2001,11 +1989,19 @@ void RenderTuningMenu() {
         MenuUI::Option("Get in a vehicle first");
     } else {
         VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
+        // Left/Right picks a part; 0 is stock. Some cars include a no-bumper part.
         for (const ModSlot& m : kMods) {
-            if (!MenuUI::Option(m.name, "Press X for the next part.")) continue;
             const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, m.type);
-            if (count <= 0) { MenuUI::Toast("~y~Not available for this car."); continue; }
-            g_mod_index[m.type] = (g_mod_index[m.type] + 1) % (count + 1);
+            static char labels[25][40];  // one buffer per row
+            char* label = labels[m.type];
+            std::snprintf(label, 40, "%s  < %d/%d >", m.name, g_mod_index[m.type], count);
+            MenuUI::Option(label, count > 0 ? "Left/Right to change." : "Not available for this car.");
+            if (count <= 0 || MenuUI::GetState().option_count - 1 != MenuUI::GetState().option_index) continue;
+            int step = 0;
+            if (MenuUI::GetState().just_pressed_right) step = 1;
+            if (MenuUI::GetState().just_pressed_left) step = count;
+            if (!step) continue;
+            g_mod_index[m.type] = (g_mod_index[m.type] + step) % (count + 1);
             VEHICLE::SET_VEHICLE_MOD(veh, m.type, g_mod_index[m.type] - 1, false);
         }
         if (MenuUI::Option("Turbo", "Add turbo.")) VEHICLE::TOGGLE_VEHICLE_MOD(veh, 18, true);
@@ -2023,14 +2019,6 @@ void RenderTuningMenu() {
             Call(0x05D3F682DDA06C20ULL, veh, kTypes[next]);
             next = (next + 1) % 4;
             MenuUI::Toast(msg);
-        }
-        if (MenuUI::Option("Remove Rear Bumper", "Knocks it off, then fixes the dents.")) {
-            ENTITY::SET_ENTITY_INVINCIBLE(veh, false);
-            for (int i = -1; i <= 1; ++i) {
-                Call(0x2BDD547718FF1F1AULL, veh, i * 0.8f, -2.4f, 0.0f, 400.0f, 60.0f, true);
-            }
-            g_bumper_veh = veh;
-            g_bumper_frame = MISC::GET_FRAME_COUNT() + 25;
         }
         if (MenuUI::Option("Clear Plate", "Remove the plate text.")) {
             Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
@@ -2083,7 +2071,6 @@ void Tick() {
     UpdateModelAndWalk();
     UpdateTraffic();
     UpdateDrone();
-    UpdateBumperFix();
     ProcessPendingVehicleSpawn();
     ApplyPerFramePlayerMods(player, ped);
     ApplyPerFrameWeaponMods(player, ped);
