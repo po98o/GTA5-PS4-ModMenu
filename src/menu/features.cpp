@@ -1117,6 +1117,7 @@ void StopDrone() {
 // Free camera for photos; the player stays where he is.
 void UpdateDrone() {
     if (!g_drone) { StopDrone(); return; }
+    if (g_cam && !Natives::Invoker::Invoke<bool>(0x78411E34CF90EA8CULL, g_cam)) g_cam = 0;
     if (!g_cam) {
         const Natives::Vector3 c = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xCF141FCD0940B0A3ULL).ToVec3();
         const Natives::Vector3 r = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xD84A545408A3099AULL, 2).ToVec3();
@@ -1125,6 +1126,8 @@ void UpdateDrone() {
         Call(0x4CBC5D1BC117616BULL, g_cam, true);
         Call(0xE37AF9002E782BA0ULL, true, false, 0, true, false, 0);
     }
+    Call(0x4CBC5D1BC117616BULL, g_cam, true);
+    Call(0xE37AF9002E782BA0ULL, true, false, 0, true, false, 0);
     Call(0xD4510218399ED105ULL, 0);
     if (MenuUI::GetState().current_menu == MenuUI::SubmenuId::Closed) {
         if (JustPressed(202)) { g_drone = false; StopDrone(); return; }  // Circle
@@ -1366,7 +1369,6 @@ void DrawSpeedometer(Natives::Vehicle veh) {
 }
 
 bool g_speedo_fest = false;
-bool g_pop_sound = false;
 
 int Rand(int lo, int hi) {
     static uint32_t seed = 0x1234567u;
@@ -1392,20 +1394,40 @@ constexpr int kMaxSamples = 192000;  // 2 s, stereo 48 kHz
 constexpr int kBlock = 256 * 2;
 int16_t g_data[kCount][kMaxSamples];
 int g_len[kCount];
-volatile int g_request = -1;
+// Each voice has its own pitch, volume and slice, so no two pops sound alike.
+struct Voice { int index; float pos, end, rate, volume; };
+Voice g_queue[8];
+volatile unsigned g_head = 0, g_tail = 0;
 int g_port = -1;
 int g_state = 0;  // 0 = not started, 1 = ready, 2 = failed
 
 void* Thread(void*) {
     static int16_t block[kBlock];
-    int cur = -1, pos = 0;
+    Voice voices[4] = {};
+    int slot = 0;
     for (;;) {
-        const int req = g_request;
-        if (req >= 0) { g_request = -1; cur = req; pos = 0; }
-        if (cur < 0) { sceKernelUsleep(5000); continue; }
-        for (int i = 0; i < kBlock; ++i) block[i] = pos < g_len[cur] ? g_data[cur][pos++] : 0;
+        while (g_tail != g_head) {
+            voices[slot] = g_queue[g_tail % 8];
+            slot = (slot + 1) % 4;
+            g_tail = g_tail + 1;
+        }
+        bool any = false;
+        for (const Voice& v : voices) any = any || v.pos < v.end;
+        if (!any) { sceKernelUsleep(4000); continue; }
+        for (int i = 0; i < kBlock; i += 2) {
+            float mix = 0.0f;
+            for (Voice& v : voices) {
+                if (v.pos >= v.end) continue;
+                const float left = v.end - v.pos;
+                const float fade = left < 2000.0f ? left / 2000.0f : 1.0f;
+                mix += g_data[v.index][static_cast<int>(v.pos) * 2] * v.volume * fade;
+                v.pos += v.rate;
+            }
+            if (mix > 32000.0f) mix = 32000.0f;
+            if (mix < -32000.0f) mix = -32000.0f;
+            block[i] = block[i + 1] = static_cast<int16_t>(mix);
+        }
         sceAudioOutOutput(g_port, block);
-        if (pos >= g_len[cur]) cur = -1;
     }
     return nullptr;
 }
@@ -1434,41 +1456,70 @@ bool Start() {
     return true;
 }
 
-void Play(int index) { if (Start()) g_request = index; }
+// start/length are in sample frames; length 0 plays to the end.
+void Play(int index, float rate, float volume, int start = 0, int length = 0) {
+    if (!Start()) return;
+    const int frames = g_len[index] / 2;
+    int end = length > 0 ? start + length : frames;
+    if (end > frames) end = frames;
+    g_queue[g_head % 8] = { index, static_cast<float>(start), static_cast<float>(end), rate, volume };
+    g_head = g_head + 1;
+}
 }  // namespace Sound
 
+void FlamePop(Natives::Vehicle veh) {
+    Backfire(veh);
+    const Natives::Vector3 p =
+        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
+    Call(0x748651DF4DA0A890ULL, p.x, p.y, p.z, 255, 130, 30, 4.5f, Rand(3, 8) * 1.0f);
+}
+
+float Vary(int lo, int hi) { return Rand(lo, hi) * 0.01f; }
+
+// Exhaust pops: a different pattern every time the gas is released.
 void UpdatePops(Natives::Vehicle veh) {
-    static int left = 0, next = 0;
-    static bool was_gas = false;
-    static int burst_until = 0;
+    static int left = 0, next = 0, idle = 0;
+    static bool was_gas = false, crackle = false;
     const int now = MISC::GET_FRAME_COUNT();
     const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    const bool moving = ENTITY::GET_ENTITY_SPEED(veh) > 8.0f;
+    const float speed = ENTITY::GET_ENTITY_SPEED(veh);
 
-    if (left == 0) {
-        if (was_gas && !gas && moving) {
-            left = Rand(6, 12);
-            next = now + Rand(1, 3);
-            if (g_pop_sound) Sound::Play(0);  // long crackle on lift-off
-            burst_until = now + 45;
-        } else if (gas && moving && now >= next) {
-            left = Rand(2, 4);
+    if (was_gas && !gas && speed > 8.0f) {
+        const int roll = Rand(1, 100);
+        crackle = false;
+        if (roll <= 10) {
+            left = 0;                              // nothing this time
+        } else if (roll <= 35) {
+            left = 1;                              // one bang
+        } else if (roll <= 55) {
+            left = Rand(2, 3);                     // a few uneven pops
+        } else {
+            const bool full = roll > 78;           // crackle, short or long
+            const int length = full ? 0 : Rand(14000, 36000);
+            Sound::Play(0, Vary(88, 115), Vary(70, 100), full ? 0 : Rand(0, 24000), length);
+            crackle = true;
+            left = full ? Rand(7, 11) : Rand(3, 5);
         }
+        next = now + Rand(2, 9);
+    } else if (gas && speed > 8.0f && left == 0 && now >= idle) {
+        if (idle) { left = 1; crackle = false; next = now; }  // lone pop
+        idle = now + Rand(60, 210);
     }
     was_gas = gas;
     if (left == 0 || now < next) return;
 
-    Backfire(veh);
-    const Natives::Vector3 p =
-        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
-    // DRAW_LIGHT_WITH_RANGE: orange flash behind the car.
-    Call(0x748651DF4DA0A890ULL, p.x, p.y, p.z, 255, 130, 30, 4.5f, 6.0f);
-    if (g_pop_sound && now >= burst_until) Sound::Play(Rand(1, 3));
+    FlamePop(veh);
+    if (!crackle) Sound::Play(Rand(1, 3), Vary(80, 125), Vary(55, 100));
     --left;
-    next = now + (left > 0 ? Rand(4, 8) : Rand(45, 110));
+    if (crackle && left == 0 && Rand(0, 1)) {      // sometimes a last bang
+        crackle = false;
+        left = 1;
+        next = now + Rand(8, 18);
+        return;
+    }
+    next = now + (crackle ? Rand(3, 8) : Rand(4, 16));
 }
 
-// Round dial: rev scale 0-9, gear, speed. Gear and revs are estimated from speed.
 void DialPoint(float deg, float radius, float& x, float& y) {
     const float a = deg * 0.0174533f;
     x = 0.905f + __builtin_sinf(a) * radius * 0.5625f;  // 16:9 screen
@@ -1557,7 +1608,16 @@ void ApplyScripts(Natives::Ped ped) {
     if (g_speedo) DrawSpeedometer(veh);
     if (g_speedo_fest) DrawFestSpeedometer(veh);
     // Shift drift: hold L1 to slide, keep R2 to carry the drift.
-    const bool drifting = g_drift && (Pressed(37) || Pressed(205));
+    // With Shift Drift on, L1 only drifts: no weapon, no shooting, no aim camera.
+    if (g_drift) {
+        static constexpr int kAim[] = { 25, 68, 91 };
+        for (int c : kAim) PAD::DISABLE_CONTROL_ACTION(0, c, true);
+        if (Pressed(205)) {
+            static constexpr int kFire[] = { 24, 69, 70, 92, 114, 331 };
+            for (int c : kFire) PAD::DISABLE_CONTROL_ACTION(0, c, true);
+        }
+    }
+    const bool drifting = g_drift && Pressed(205);
     Call(0xF8EC8E90E8D24CA7ULL, veh, drifting);  // SET_VEHICLE_REDUCE_GRIP
     if (drifting && PAD::IS_CONTROL_PRESSED(0, 71)) {
         const float v = ENTITY::GET_ENTITY_SPEED(veh);
@@ -1580,7 +1640,9 @@ void RenderVehiclesMenu() {
     MenuUI::SubmenuLink("Vehicle Spawner", MenuUI::SubmenuId::VehicleSpawner, "Browse and spawn vehicles by class.");
     MenuUI::SubmenuLink("Tuning & Paint", MenuUI::SubmenuId::Tuning, "Parts, color and plate.");
     TintOption();
-    MenuUI::Toggle("Exhaust Flames", g_flames, "Fire from the exhaust.");
+    if (MenuUI::Toggle("Exhaust & Pops", g_flames, "Flames with pop sounds.") && g_flames && !Sound::Start()) {
+        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
+    }
     MenuUI::Toggle("Shift Drift", g_drift, "Hold L1 while driving to drift.");
     if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
     if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
@@ -1592,9 +1654,6 @@ void RenderVehiclesMenu() {
             if (cur) SetVehicleHazard(cur, haz);
             else MenuUI::Toast("~y~Get in a vehicle first.");
         }
-    }
-    if (MenuUI::Toggle("Pop Sound", g_pop_sound, "Sound for exhaust flames.") && g_pop_sound && !Sound::Start()) {
-        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
     }
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
@@ -1851,7 +1910,7 @@ int SavedList(Saved* out) {
 #undef F
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
         { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
-        { "speedo_fest", &g_speedo_fest, nullptr }, { "pop_sound", &g_pop_sound, nullptr },
+        { "speedo_fest", &g_speedo_fest, nullptr },
         { "traffic", nullptr, &g_traffic }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
     };
@@ -1922,6 +1981,18 @@ Natives::Vehicle CurrentVehicle() {
     return PED::GET_VEHICLE_PED_IS_IN(ped, false);
 }
 
+// Rear bumper: hit it, then smooth the dents. Fallen parts should stay off.
+Natives::Vehicle g_bumper_veh = 0;
+int g_bumper_frame = 0;
+
+void UpdateBumperFix() {
+    if (!g_bumper_veh || MISC::GET_FRAME_COUNT() < g_bumper_frame) return;
+    if (ENTITY::DOES_ENTITY_EXIST(g_bumper_veh)) {
+        Call(0x1D1124C855316790ULL, g_bumper_veh);  // SET_VEHICLE_DEFORMATION_FIXED
+    }
+    g_bumper_veh = 0;
+}
+
 void RenderTuningMenu() {
     MenuUI::BeginFrame("mksr", "TUNING");
     const Natives::Vehicle veh = CurrentVehicle();
@@ -1952,6 +2023,14 @@ void RenderTuningMenu() {
             Call(0x05D3F682DDA06C20ULL, veh, kTypes[next]);
             next = (next + 1) % 4;
             MenuUI::Toast(msg);
+        }
+        if (MenuUI::Option("Remove Rear Bumper", "Knocks it off, then fixes the dents.")) {
+            ENTITY::SET_ENTITY_INVINCIBLE(veh, false);
+            for (int i = -1; i <= 1; ++i) {
+                Call(0x2BDD547718FF1F1AULL, veh, i * 0.8f, -2.4f, 0.0f, 400.0f, 60.0f, true);
+            }
+            g_bumper_veh = veh;
+            g_bumper_frame = MISC::GET_FRAME_COUNT() + 25;
         }
         if (MenuUI::Option("Clear Plate", "Remove the plate text.")) {
             Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
@@ -1999,16 +2078,12 @@ void Tick() {
     const Natives::Ped ped       = PLAYER::PLAYER_PED_ID();
     if (!ENTITY::DOES_ENTITY_EXIST(ped)) return;
 
-    // Shift Drift on: disable L1 (weapon wheel / camera) completely.
-    if (g_drift) {
-        PAD::DISABLE_CONTROL_ACTION(0, 37, true);
-    }
-
     static bool first = true;
     if (first) { first = false; g_settings.god_mode = true; LoadSettings(); }
     UpdateModelAndWalk();
     UpdateTraffic();
     UpdateDrone();
+    UpdateBumperFix();
     ProcessPendingVehicleSpawn();
     ApplyPerFramePlayerMods(player, ped);
     ApplyPerFrameWeaponMods(player, ped);
@@ -2075,7 +2150,7 @@ void ResetAll() {
         PLAYER::SET_PLAYER_MELEE_WEAPON_DAMAGE_MODIFIER(player, 1.0f);
         if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
             const Natives::Vehicle v = PED::GET_VEHICLE_PED_IS_IN(ped, false);
-            ENTITY::SET_ENTITY_INVULNERABLE(v, false);
+            ENTITY::SET_ENTITY_INVINCIBLE(v, false);
             VEHICLE::SET_VEHICLE_GRAVITY(v, true);
         }
     }
