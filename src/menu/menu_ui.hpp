@@ -18,7 +18,9 @@ enum class SubmenuId : int {
     Favorites,
     Weather,
     Models,
-    Walk
+    Walk,
+    Tuning,
+    Paint
 };
 
 struct Color {
