@@ -1375,7 +1375,7 @@ int Rand(int lo, int hi) {
 }
 
 // Exhaust pops: short random bursts, mostly when lifting off the gas.
-// ---- Custom backfire sounds (WAV files in /data/GoldHEN) ----
+// ---- Custom backfire sounds (WAV files in /data/mksr/Sounds) ----
 }  // namespace
 extern "C" {
 int32_t sceAudioOutInit(void);
@@ -1416,7 +1416,7 @@ bool Start() {
     static const char* const kFiles[kCount] = { "burst", "pop1", "pop2", "pop3" };
     for (int i = 0; i < kCount; ++i) {
         char path[64];
-        std::snprintf(path, sizeof(path), "/data/GoldHEN/mksr_%s.wav", kFiles[i]);
+        std::snprintf(path, sizeof(path), "/data/mksr/Sounds/mksr_%s.wav", kFiles[i]);
         std::FILE* f = std::fopen(path, "rb");
         if (!f) { g_state = 0; return false; }  // allow retry after copying
         unsigned char header[44];
@@ -1578,6 +1578,7 @@ void RenderVehiclesMenu() {
     const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
 
     MenuUI::SubmenuLink("Vehicle Spawner", MenuUI::SubmenuId::VehicleSpawner, "Browse and spawn vehicles by class.");
+    MenuUI::SubmenuLink("Tuning & Paint", MenuUI::SubmenuId::Tuning, "Parts, color and plate.");
     TintOption();
     MenuUI::Toggle("Exhaust Flames", g_flames, "Fire from the exhaust.");
     MenuUI::Toggle("Shift Drift", g_drift, "Hold L1 while driving to drift.");
@@ -1593,7 +1594,7 @@ void RenderVehiclesMenu() {
         }
     }
     if (MenuUI::Toggle("Pop Sound", g_pop_sound, "Sound for exhaust flames.") && g_pop_sound && !Sound::Start()) {
-        MenuUI::Toast("~r~Sound files missing in /data/GoldHEN");
+        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
     }
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
@@ -1829,6 +1830,151 @@ void RenderWorldMenu() {
     MenuUI::EndFrame(nullptr);
 }
 
+// ---- Saved settings ----
+}  // namespace
+extern "C" int sceKernelMkdir(const char* path, uint16_t mode);
+namespace {
+constexpr const char* kSettingsPath = "/data/mksr/settings.txt";
+struct Saved { const char* key; bool* flag; int* number; };
+
+int SavedList(Saved* out) {
+    Settings& c = g_settings;
+    MenuUI::State& m = MenuUI::GetState();
+    const Saved all[] = {
+#define F(x) { #x, &c.x, nullptr }
+        F(god_mode), F(never_wanted), F(super_jump), F(fast_run), F(fast_swim), F(inf_stamina),
+        F(explosive_melee), F(invisible), F(no_ragdoll), F(inf_ammo), F(no_reload),
+        F(explosive_ammo), F(fire_ammo), F(one_hit_kill), F(rapid_fire), F(teleport_gun),
+        F(delete_gun), F(vehicle_gun), F(veh_god_mode), F(horn_boost), F(rainbow_paint),
+        F(seatbelt), F(no_veh_gravity), F(spawn_inside), F(spawn_maxed), F(delete_prev_veh),
+        F(freeze_time), F(blackout),
+#undef F
+        { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
+        { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
+        { "speedo_fest", &g_speedo_fest, nullptr }, { "pop_sound", &g_pop_sound, nullptr },
+        { "traffic", nullptr, &g_traffic }, { "keybind", nullptr, &m.keybind_index },
+        { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
+    };
+    int n = 0;
+    for (const Saved& v : all) out[n++] = v;
+    return n;
+}
+
+void SaveSettings() {
+    sceKernelMkdir("/data/mksr", 0777);
+    std::FILE* f = std::fopen(kSettingsPath, "w");
+    if (!f) { MenuUI::Toast("~r~Could not save settings."); return; }
+    Saved list[48];
+    const int n = SavedList(list);
+    for (int i = 0; i < n; ++i) {
+        char line[48];
+        std::snprintf(line, sizeof(line), "%s=%d\n", list[i].key,
+                      list[i].flag ? (*list[i].flag ? 1 : 0) : *list[i].number);
+        std::fputs(line, f);
+    }
+    std::fclose(f);
+    MenuUI::Toast("~g~Settings saved.");
+}
+
+void LoadSettings() {
+    std::FILE* f = std::fopen(kSettingsPath, "r");
+    if (!f) return;  // first run: God Mode on, Pop Sound off
+    Saved list[48];
+    const int n = SavedList(list);
+    char line[48];
+    while (std::fgets(line, sizeof(line), f)) {
+        char* eq = line;
+        while (*eq && *eq != '=') ++eq;
+        if (!*eq) continue;
+        *eq = '\0';
+        int value = 0;
+        for (const char* d = eq + 1; *d >= '0' && *d <= '9'; ++d) value = value * 10 + (*d - '0');
+        for (int i = 0; i < n; ++i) {
+            if (std::strcmp(list[i].key, line) != 0) continue;
+            if (list[i].flag) *list[i].flag = value != 0;
+            else if (value < 4) *list[i].number = value;
+        }
+    }
+    std::fclose(f);
+    if (g_settings.blackout) GRAPHICS::SET_ARTIFICIAL_LIGHTS_STATE(true);
+    if (g_settings.gravity_index) MISC::SET_GRAVITY_LEVEL(g_settings.gravity_index);
+    if (g_settings.timescale_index) MISC::SET_TIME_SCALE(g_settings.timescale_index == 1 ? 0.5f : 0.25f);
+    if (g_settings.freeze_time) { g_frozen_hour = CLOCK::GET_CLOCK_HOURS(); CLOCK::PAUSE_CLOCK(true); }
+}
+
+// ---- Vehicle tuning, paint and plate ----
+struct ModSlot { const char* name; int type; };
+constexpr ModSlot kMods[] = { {"Spoiler",0}, {"Front Bumper",1}, {"Rear Bumper",2}, {"Side Skirts",3},
+    {"Exhaust",4}, {"Grille",6}, {"Hood",7}, {"Fenders",8}, {"Roof",10}, {"Engine",11},
+    {"Brakes",12}, {"Transmission",13}, {"Suspension",15}, {"Armor",16}, {"Wheels",23} };
+struct Paint { const char* name; int r, g, b; };
+constexpr Paint kPaints[] = { {"Black",0,0,0}, {"White",245,245,245}, {"Silver",150,155,160},
+    {"Gray",70,72,76}, {"Red",200,10,20}, {"Dark Red",90,0,8}, {"Orange",245,110,0},
+    {"Yellow",250,210,0}, {"Lime",120,230,20}, {"Green",0,130,40}, {"Cyan",0,220,230},
+    {"Blue",20,70,220}, {"Navy",8,20,80}, {"Purple",110,30,200}, {"Violet",150,100,255},
+    {"Pink",240,50,150}, {"Gold",200,160,60}, {"Brown",90,55,25} };
+int g_paint_target = 0;  // 0 both, 1 primary, 2 secondary
+int g_mod_index[25];
+
+Natives::Vehicle CurrentVehicle() {
+    const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
+    if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return 0;
+    return PED::GET_VEHICLE_PED_IS_IN(ped, false);
+}
+
+void RenderTuningMenu() {
+    MenuUI::BeginFrame("mksr", "TUNING");
+    const Natives::Vehicle veh = CurrentVehicle();
+    MenuUI::SubmenuLink("Paint", MenuUI::SubmenuId::Paint, "Change the car color.");
+    if (!veh) {
+        MenuUI::Option("Get in a vehicle first");
+    } else {
+        VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
+        for (const ModSlot& m : kMods) {
+            if (!MenuUI::Option(m.name, "Press X for the next part.")) continue;
+            const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, m.type);
+            if (count <= 0) { MenuUI::Toast("~y~Not available for this car."); continue; }
+            g_mod_index[m.type] = (g_mod_index[m.type] + 1) % (count + 1);
+            VEHICLE::SET_VEHICLE_MOD(veh, m.type, g_mod_index[m.type] - 1, false);
+        }
+        if (MenuUI::Option("Turbo", "Add turbo.")) VEHICLE::TOGGLE_VEHICLE_MOD(veh, 18, true);
+        if (MenuUI::Option("Xenon Lights")) VEHICLE::TOGGLE_VEHICLE_MOD(veh, 22, true);
+        if (MenuUI::Option("Window Tint", "Press X to change.")) {
+            static int tint = 0;
+            tint = (tint + 1) % 4;
+            Call(0xFE620ED8E0A3C209ULL, veh, tint);
+        }
+        if (MenuUI::Option("Hide Plate (Test)", "Experimental. X tries the next type.")) {
+            static constexpr int kTypes[] = { -1, 6, 13, 255 };
+            static int next = 0;
+            static char msg[32];
+            std::snprintf(msg, sizeof(msg), "Plate type %d", kTypes[next]);
+            Call(0x05D3F682DDA06C20ULL, veh, kTypes[next]);
+            next = (next + 1) % 4;
+            MenuUI::Toast(msg);
+        }
+        if (MenuUI::Option("Clear Plate", "Remove the plate text.")) {
+            Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
+        }
+    }
+    MenuUI::EndFrame(nullptr);
+}
+
+void RenderPaintMenu() {
+    MenuUI::BeginFrame("mksr", "PAINT");
+    static constexpr const char* kTargets[] = { "Both", "Primary", "Secondary" };
+    MenuUI::ListOption("Paint Part", kTargets, 3, g_paint_target);
+    for (const Paint& p : kPaints) {
+        if (!MenuUI::Option(p.name, "Press X to paint.")) continue;
+        const Natives::Vehicle veh = CurrentVehicle();
+        if (!veh) { MenuUI::Toast("~y~Get in a vehicle first."); continue; }
+        g_settings.rainbow_paint = false;
+        if (g_paint_target != 2) VEHICLE::SET_VEHICLE_CUSTOM_PRIMARY_COLOUR(veh, p.r, p.g, p.b);
+        if (g_paint_target != 1) VEHICLE::SET_VEHICLE_CUSTOM_SECONDARY_COLOUR(veh, p.r, p.g, p.b);
+    }
+    MenuUI::EndFrame(nullptr);
+}
+
 void RenderSettingsMenu() {
     MenuUI::BeginFrame("mksr", "SETTINGS");
     auto& st = MenuUI::GetState();
@@ -1836,6 +1982,7 @@ void RenderSettingsMenu() {
     static constexpr const char* kKeybinds[] = { "L1 + Right", "Right + Square", "R1 + Square" };
     MenuUI::ListOption("Open Keybind", kKeybinds, 3, st.keybind_index);
 
+    if (MenuUI::Option("Save Settings", "Keep your options for next time.")) SaveSettings();
     if (MenuUI::Option("Reset All Mods")) {
         ResetAll();
         MenuUI::Toast("~y~All active mods reset.");
@@ -1853,7 +2000,7 @@ void Tick() {
     if (!ENTITY::DOES_ENTITY_EXIST(ped)) return;
 
     static bool first = true;
-    if (first) { first = false; g_settings.god_mode = true; }
+    if (first) { first = false; g_settings.god_mode = true; LoadSettings(); }
     UpdateModelAndWalk();
     UpdateTraffic();
     UpdateDrone();
@@ -1890,6 +2037,8 @@ void RenderMenu() {
         case MenuUI::SubmenuId::Teleport:         RenderTeleportMenu(); break;
         case MenuUI::SubmenuId::Models:           RenderModelsMenu(); break;
         case MenuUI::SubmenuId::Walk:             RenderWalkMenu(); break;
+        case MenuUI::SubmenuId::Tuning:           RenderTuningMenu(); break;
+        case MenuUI::SubmenuId::Paint:            RenderPaintMenu(); break;
         case MenuUI::SubmenuId::Weather:          RenderWeatherMenu(); break;
         case MenuUI::SubmenuId::World:            RenderWorldMenu(); break;
         case MenuUI::SubmenuId::Settings:         RenderSettingsMenu(); break;
