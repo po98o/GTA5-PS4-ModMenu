@@ -62,7 +62,8 @@ LDFLAGS := \
 	-lSceLibcInternal \
 	-lGoldHEN_Hook \
 	-lkernel \
-	-lSceSysmodule
+	-lSceSysmodule \
+	-lSceAudioOut
 
 .PHONY: all clean check-env
 
