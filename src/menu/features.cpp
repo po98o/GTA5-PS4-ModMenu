@@ -1557,7 +1557,7 @@ void ApplyScripts(Natives::Ped ped) {
     if (g_speedo) DrawSpeedometer(veh);
     if (g_speedo_fest) DrawFestSpeedometer(veh);
     // Shift drift: hold L1 to slide, keep R2 to carry the drift.
-    const bool drifting = g_drift && Pressed(205);
+    const bool drifting = g_drift && (Pressed(37) || Pressed(205));
     Call(0xF8EC8E90E8D24CA7ULL, veh, drifting);  // SET_VEHICLE_REDUCE_GRIP
     if (drifting && PAD::IS_CONTROL_PRESSED(0, 71)) {
         const float v = ENTITY::GET_ENTITY_SPEED(veh);
@@ -1999,6 +1999,11 @@ void Tick() {
     const Natives::Ped ped       = PLAYER::PLAYER_PED_ID();
     if (!ENTITY::DOES_ENTITY_EXIST(ped)) return;
 
+    // Shift Drift on: disable L1 (weapon wheel / camera) completely.
+    if (g_drift) {
+        PAD::DISABLE_CONTROL_ACTION(0, 37, true);
+    }
+
     static bool first = true;
     if (first) { first = false; g_settings.god_mode = true; LoadSettings(); }
     UpdateModelAndWalk();
@@ -2070,7 +2075,7 @@ void ResetAll() {
         PLAYER::SET_PLAYER_MELEE_WEAPON_DAMAGE_MODIFIER(player, 1.0f);
         if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
             const Natives::Vehicle v = PED::GET_VEHICLE_PED_IS_IN(ped, false);
-            ENTITY::SET_ENTITY_INVINCIBLE(v, false);
+            ENTITY::SET_ENTITY_INVULNERABLE(v, false);
             VEHICLE::SET_VEHICLE_GRAVITY(v, true);
         }
     }
@@ -2085,4 +2090,3 @@ void ResetAll() {
 }
 
 } // namespace Features
- 
