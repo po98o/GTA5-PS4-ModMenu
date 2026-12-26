@@ -1063,8 +1063,10 @@ bool JustPressed(int control);
 
 constexpr const char* kModels[] = { "player_zero", "player_one", "player_two", "a_m_m_afriamer_01", "a_m_m_beach_01", "a_m_m_beach_02", "a_m_m_bevhills_01", "a_m_m_bevhills_02", "a_m_m_business_01", "a_m_m_eastsa_01", "a_m_m_eastsa_02", "a_m_m_farmer_01", "a_m_m_genfat_01", "a_m_m_golfer_01", "a_m_m_hasjew_01", "a_m_m_hillbilly_01", "a_m_m_indian_01", "a_m_m_ktown_01", "a_m_m_malibu_01", "a_m_m_mexcntry_01", "a_m_m_og_boss_01", "a_m_m_paparazzi_01", "a_m_m_polynesian_01", "a_m_m_rurmeth_01", "a_m_m_salton_01", "a_m_m_skater_01", "a_m_m_skidrow_01", "a_m_m_socenlat_01", "a_m_m_soucent_01", "a_m_m_tennis_01", "a_m_m_tourist_01", "a_m_m_tramp_01", "a_m_m_tranvest_01",
     "a_m_y_beach_01", "a_m_y_beachvesp_01", "a_m_y_bevhills_01", "a_m_y_breakdance_01", "a_m_y_busicas_01", "a_m_y_business_01", "a_m_y_business_02", "a_m_y_business_03", "a_m_y_cyclist_01", "a_m_y_downtown_01", "a_m_y_eastsa_01", "a_m_y_epsilon_01", "a_m_y_gay_01", "a_m_y_genstreet_01", "a_m_y_golfer_01", "a_m_y_hipster_01", "a_m_y_hipster_02", "a_m_y_hipster_03", "a_m_y_indian_01", "a_m_y_jetski_01", "a_m_y_juggalo_01", "a_m_y_ktown_01", "a_m_y_latino_01", "a_m_y_methhead_01", "a_m_y_mexthug_01", "a_m_y_motox_01", "a_m_y_musclbeac_01", "a_m_y_polynesian_01", "a_m_y_runner_01", "a_m_y_salton_01", "a_m_y_skater_01", "a_m_y_soucent_01", "a_m_y_stbla_01", "a_m_y_stlat_01", "a_m_y_stwhi_01", "a_m_y_sunbathe_01", "a_m_y_surfer_01", "a_m_y_vindouche_01", "a_m_y_vinewood_01", "a_m_y_yoga_01", "g_m_y_ballaeast_01", "g_m_y_ballaorig_01", "g_m_y_famca_01", "g_m_y_famdnf_01", "g_m_y_famfor_01", "g_m_y_korean_01", "g_m_y_lost_01", "g_m_y_mexgoon_01", "g_m_y_salvagoon_01", "g_m_y_azteca_01", "g_m_m_armboss_01", "g_m_m_chiboss_01", "g_m_m_mexboss_01", "s_m_y_cop_01", "s_m_y_sheriff_01", "s_m_y_hwaycop_01", "s_m_y_swat_01", "s_m_y_ranger_01", "s_m_y_fireman_01", "s_m_m_paramedic_01", "s_m_m_doctor_01", "s_m_m_pilot_01", "s_m_y_pilot_01", "s_m_y_marine_01", "s_m_y_blackops_01", "s_m_m_security_01", "s_m_m_bouncer_01", "s_m_y_clown_01", "s_m_m_movalien_01", "s_m_m_movspace_01", "s_m_y_mime", "s_m_y_construct_01", "s_m_y_dealer_01", "s_m_y_prisoner_01", "s_m_y_valet_01", "s_m_y_waiter_01", "s_m_m_chemsec_01", "s_m_m_highsec_01", "s_m_m_gardener_01", "s_m_m_trucker_01", "u_m_y_zombie_01", "u_m_y_imporage", "u_m_y_rsranger_01", "u_m_y_pogo_01", "u_m_y_babyd", "u_m_y_juggernaut_01", "u_m_y_hippie_01", "u_m_m_jesus_01", "u_m_y_abner", "u_m_y_mani", "u_m_y_militarybum", "ig_lamardavis", "ig_lestercrest", "ig_jimmydisanto", "ig_davenorton", "ig_stevehains", "ig_wade", "ig_nervousron", "ig_trevor", "mp_m_freemode_01" };
+
 struct Walk { const char* name; const char* set; };
 constexpr Walk kWalks[] = { { "Normal", "" }, { "Drunk", "move_m@drunk@verydrunk" }, { "Slightly Drunk", "move_m@drunk@slightlydrunk" }, { "Gangster", "move_m@gangster@var_e" }, { "Gangster 2", "move_m@gangster@ng" }, { "Brave", "move_m@brave" }, { "Confident", "move_m@confident" }, { "Posh", "move_m@posh@" }, { "Sad", "move_m@sad@a" }, { "Injured", "move_m@injured" }, { "Business", "move_m@business@a" }, { "Hurry", "move_m@hurry@a" }, { "Muscle", "move_m@muscle@a" }, { "Shady", "move_m@shadyped@a" }, { "Fat", "move_m@fat@a" }, { "Hobo", "move_m@hobo@a" }, { "Money", "move_m@money" }, { "Swagger", "move_m@swagger" }, { "Quick", "move_m@quick" } };
+
 Natives::Hash g_pending_model = 0;
 const char* g_pending_walk = nullptr;
 int g_traffic = 0, g_hour = 12;
@@ -1284,11 +1286,11 @@ void HideLicensePlate() {
         return;
     }
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
-
     VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
 
-    // Try both plate holder (24) and plate type (25) mod slots
-    for (int modType : {24, 25}) {
+    const int modTypes[2] = { 24, 25 };
+    for (int i = 0; i < 2; ++i) {
+        const int modType = modTypes[i];
         const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, modType);
         if (count > 0) {
             VEHICLE::SET_VEHICLE_MOD(veh, modType, count - 1, false);
@@ -1297,7 +1299,6 @@ void HideLicensePlate() {
         }
     }
 
-    // Clear plate text as fallback
     Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
 
     MenuUI::Toast("~g~License plate removed.");
@@ -2089,4 +2090,4 @@ void ResetAll() {
     MISC::SET_TIME_SCALE(1.0f);
 }
 
-} // namespace Features
+} // namespace Features 
