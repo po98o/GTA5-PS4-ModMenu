@@ -20,7 +20,8 @@ enum class SubmenuId : int {
     Models,
     Walk,
     Tuning,
-    Paint
+    Paint,
+    Engine
 };
 
 struct Color {
