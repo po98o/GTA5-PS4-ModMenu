@@ -1388,12 +1388,14 @@ int sceKernelUsleep(unsigned int microseconds);
 }
 namespace {
 
+int Rand(int lo, int hi);
+
 namespace Sound {
 constexpr int kCount = 6;            // 0 = burst, 1-3 = pops, 4 = car's own sound
 bool g_custom = false;
 constexpr int kMaxSamples = 400000;
 constexpr int kLongSamples = 1500000;  // about 15 s for the crackle recording
-constexpr int kLoopStart = 241441;        // frame where the repeating tail begins
+constexpr int kLoopStart = 0;        // frame where the repeating tail begins
 int16_t g_long[kLongSamples];  // 2 s, stereo 48 kHz
 constexpr int kBlock = 256 * 2;
 int16_t g_data[kCount][kMaxSamples];
@@ -1528,6 +1530,11 @@ void Loop(bool on) {
     g_loop_slot = g_custom ? 4 : 0;
     g_loop_on = on;
 }
+void Bang(int index) {  // one-shot explosion
+    if (!Start()) return;
+    g_queue[g_head % 8] = { index, 0.0f, static_cast<float>(g_len[index] / 2), Rand(85, 115) * 0.01f, 1.0f };
+    g_head = g_head + 1;
+}
 void Engine(float rate, float volume) { g_engine_rate = rate; g_engine_volume = volume; }
 }  // namespace Sound
 
@@ -1544,7 +1551,18 @@ bool g_custom_engine = false;
 
 
 // Pitch follows speed and gear; the game engine is swapped to a quiet electric one.
+bool g_limiter = false;  // revs at the top
+float g_rev = 0.0f;       // 0 = idle, 1 = limiter
+
 void UpdateEngine(Natives::Vehicle veh) {
+    // Revs climb gradually with R2 and drop when released.
+    const bool throttle = veh && PAD::IS_CONTROL_PRESSED(0, 71);
+    g_rev += throttle ? 0.022f : -0.035f;
+    if (g_rev > 1.0f) g_rev = 1.0f;
+    if (g_rev < 0.0f) g_rev = 0.0f;
+    g_limiter = throttle && g_rev >= 1.0f;
+    Sound::g_loop_slot = 0;
+    Sound::Loop(g_limiter && (g_flames || g_custom_engine));
     static Natives::Vehicle car = 0;
     static bool loaded = false;
     if (!g_custom_engine || !veh) {
@@ -1561,15 +1579,7 @@ void UpdateEngine(Natives::Vehicle veh) {
         else MenuUI::Toast("~r~engine.wav missing in /data/mksr/Sounds");
     }
     if (!loaded) return;
-    static constexpr float kGear[] = { 0.0f, 40.0f, 75.0f, 115.0f, 160.0f, 215.0f, 400.0f };
-    const float kmh = ENTITY::GET_ENTITY_SPEED(veh) * 3.6f;
-    int gear = 1;
-    while (gear < 6 && kmh >= kGear[gear]) ++gear;
-    const float revs = (kmh - kGear[gear - 1]) / (kGear[gear] - kGear[gear - 1]);
-    const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    // Natural pitch when standing; the rev file covers throttle.
-    const float shift = kmh < 3.0f ? 0.0f : revs * 0.8f;
-    Sound::Engine(1.0f + shift, gas ? (g_flames ? 0.2f : 0.9f) : 0.7f);
+    Sound::Engine(1.0f + g_rev * (1.90f - 1.0f), g_limiter ? 0.0f : 0.75f);
 }
 
 
@@ -1595,10 +1605,21 @@ void UpdatePops(Natives::Vehicle veh) {
         Sound::LoadForCar(ModelName(model));
     }
 
+    static int bangs = 0, bang_at = 0;
+    const bool popping = g_limiter;
     const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    held = gas ? held + 1 : 0;
-    Sound::Loop(gas);
-    const bool popping = gas && held > 50;  // at the top of the revs
+    const int frame = MISC::GET_FRAME_COUNT();
+    if (held && !gas && ENTITY::GET_ENTITY_SPEED(veh) > 5.0f) {  // lifted off
+        bangs = Rand(0, 3);
+        bang_at = frame + Rand(3, 8);
+    }
+    held = gas && g_rev > 0.7f ? 1 : 0;
+    if (bangs > 0 && frame >= bang_at) {
+        FlamePop(veh);
+        Sound::Bang(Rand(1, 3));
+        --bangs;
+        bang_at = frame + Rand(5, 18);
+    }
     const int now = MISC::GET_FRAME_COUNT();
     if (g_flame_on_x) {
         static int fire_until = 0, ready_at = 0;
@@ -1734,7 +1755,6 @@ void ApplyScripts(Natives::Ped ped) {
         }
     }
     if (g_flames) UpdatePops(veh);
-    else Sound::g_loop_on = false;
     if (g_car_jump && !g_flying && JustPressed(210)) {  // R3
         ENTITY::APPLY_FORCE_TO_ENTITY(veh, 1, 0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f,
                                       0, false, true, true, false, true);
