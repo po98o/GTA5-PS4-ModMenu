@@ -1567,7 +1567,9 @@ void UpdateEngine(Natives::Vehicle veh) {
     while (gear < 6 && kmh >= kGear[gear]) ++gear;
     const float revs = (kmh - kGear[gear - 1]) / (kGear[gear] - kGear[gear - 1]);
     const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    Sound::Engine(0.75f + revs * 0.8f + (gas ? 0.1f : 0.0f), gas ? 0.8f : 0.45f);
+    // Natural pitch when standing; the rev file covers throttle.
+    const float shift = kmh < 3.0f ? 0.0f : revs * 0.8f;
+    Sound::Engine(1.0f + shift, gas ? (g_flames ? 0.2f : 0.9f) : 0.7f);
 }
 
 
