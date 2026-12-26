@@ -1393,7 +1393,7 @@ constexpr int kCount = 6;            // 0 = burst, 1-3 = pops, 4 = car's own sou
 bool g_custom = false;
 constexpr int kMaxSamples = 400000;
 constexpr int kLongSamples = 1500000;  // about 15 s for the crackle recording
-constexpr int kLoopStart = 491519;        // frame where the repeating tail begins
+constexpr int kLoopStart = 241441;        // frame where the repeating tail begins
 int16_t g_long[kLongSamples];  // 2 s, stereo 48 kHz
 constexpr int kBlock = 256 * 2;
 int16_t g_data[kCount][kMaxSamples];
@@ -1444,7 +1444,7 @@ void* Thread(void*) {
                 engine_pos += g_engine_rate;
             }
             if (loop_frames > 0) {
-                loop_gain += g_loop_on ? 0.002f : -0.0004f;  // quick in, soft out
+                loop_gain += g_loop_on ? 0.002f : -0.0001f;  // fades out in 0.2 s
                 if (loop_gain > 0.95f) loop_gain = 0.95f;
                 if (loop_gain < 0.0f) loop_gain = 0.0f;
                 if (!g_loop_on && loop_gain == 0.0f) loop_pos = 0;  // next time from the start
@@ -1581,9 +1581,9 @@ void FlamePop(Natives::Vehicle veh) {
 
 bool g_flame_on_x = false;
 
-// Crackle keeps going for as long as the gas is released while moving.
+// Gas held: revs rise, then the limiter crackle repeats. Release: fades out.
 void UpdatePops(Natives::Vehicle veh) {
-    static bool armed = false;
+    static int held = 0;
     static int next = 0;
     static Natives::Hash car = 0;
     const Natives::Hash model = static_cast<Natives::Hash>(
@@ -1594,23 +1594,26 @@ void UpdatePops(Natives::Vehicle veh) {
     }
 
     const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    const bool moving = ENTITY::GET_ENTITY_SPEED(veh) > 8.0f;
-    if (gas) armed = true;
-    if (!moving) armed = false;
-    const bool popping = armed && !gas && moving;
-    Sound::Loop(popping);
-
+    held = gas ? held + 1 : 0;
+    Sound::Loop(gas);
+    const bool popping = gas && held > 50;  // at the top of the revs
     const int now = MISC::GET_FRAME_COUNT();
     if (g_flame_on_x) {
-        static int fire_until = 0;
+        static int fire_until = 0, ready_at = 0;
+        bool held_x = false;
         if (MenuUI::GetState().current_menu == MenuUI::SubmenuId::Closed) {
             PAD::DISABLE_CONTROL_ACTION(0, 73, true);  // X no longer ducks
-            if (popping && PAD::IS_DISABLED_CONTROL_JUST_PRESSED(0, 201)) {
-                fire_until = now + Rand(90, 180);  // 3 to 6 seconds
+            held_x = PAD::IS_DISABLED_CONTROL_PRESSED(0, 201);
+            if (popping && now >= ready_at && PAD::IS_DISABLED_CONTROL_JUST_PRESSED(0, 201)) {
+                fire_until = now + Rand(90, 180);  // at most 3 to 6 seconds
             }
         }
-        if (!popping) fire_until = 0;  // never fire without popping
-        if (now >= fire_until || now < next) return;
+        // Released, too long, or no crackle: stop and cool down before the next one.
+        if (fire_until && (!held_x || !popping || now >= fire_until)) {
+            fire_until = 0;
+            ready_at = now + Rand(60, 120);  // 2 to 4 seconds
+        }
+        if (!fire_until || now < next) return;
         FlamePop(veh);
         next = now + 3;
         return;
