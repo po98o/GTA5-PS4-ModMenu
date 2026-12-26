@@ -21,7 +21,8 @@ enum class SubmenuId : int {
     Walk,
     Tuning,
     Paint,
-    Engine
+    Engine,
+    Scripts
 };
 
 struct Color {
@@ -47,6 +48,7 @@ struct State {
     int  max_visible    = 12;
     int  theme_index    = 0;
     int  keybind_index  = 0; // 0 = L1 + D-Pad Right, 1 = R1 + Square
+    int language = 0;  // 0 English, 1 Arabic
     int  vehicle_cat    = 0;
 
     bool just_pressed_select = false;
