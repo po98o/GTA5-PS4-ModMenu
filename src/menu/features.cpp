@@ -1288,20 +1288,26 @@ void HideLicensePlate() {
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
     VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
 
-    const int modTypes[2] = { 24, 25 };
-    for (int i = 0; i < 2; ++i) {
-        const int modType = modTypes[i];
-        const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, modType);
-        if (count > 0) {
-            VEHICLE::SET_VEHICLE_MOD(veh, modType, count - 1, false);
-        } else {
-            VEHICLE::SET_VEHICLE_MOD(veh, modType, -1, false);
-        }
+    // PLTHOLDER (25) - index 0 = "None" (يحذف حامل اللوحة كليًا)
+    const int count25 = VEHICLE::GET_NUM_VEHICLE_MODS(veh, 25);
+    if (count25 > 0) {
+        VEHICLE::SET_VEHICLE_MOD(veh, 25, 0, false);
+    } else {
+        VEHICLE::SET_VEHICLE_MOD(veh, 25, -1, false);
     }
 
+    // PLTTYPE (26) - index 0 (يحذف تصميم اللوحة)
+    const int count26 = VEHICLE::GET_NUM_VEHICLE_MODS(veh, 26);
+    if (count26 > 0) {
+        VEHICLE::SET_VEHICLE_MOD(veh, 26, 0, false);
+    }
+
+    // تفريغ النص كضمان إضافي
     Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
 
     MenuUI::Toast("~g~License plate removed.");
+}
+
 }
 
 int Rand(int lo, int hi);
@@ -2090,4 +2096,4 @@ void ResetAll() {
     MISC::SET_TIME_SCALE(1.0f);
 }
 
-} // namespace Features 
+} // namespace Features
