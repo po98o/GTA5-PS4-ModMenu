@@ -2246,7 +2246,7 @@ void RenderMenu() {
             MenuUI::SubmenuLink("Self / Player",   MenuUI::SubmenuId::Self,     "God mode, wanted level, speed, cash.");
             MenuUI::SubmenuLink("Weapons",         MenuUI::SubmenuId::Weapons,  "All weapons, infinite ammo, fun guns.");
             MenuUI::SubmenuLink("ﺕﺍﺭﺎﻴﺳ",        MenuUI::SubmenuId::Vehicles, "Spawner, upgrades, boost, rainbow.");
-            MenuUI::SubmenuLink("Favorite",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
+            MenuUI::SubmenuLink("المفضله",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
             MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
             MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Keybinds and reset.");
