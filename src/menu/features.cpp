@@ -1,10 +1,11 @@
+#include "natives/invoker.hpp"
+
 #include "menu/features.hpp"
 
 #include <cstdio>
 #include <cstring>
 
 #include "menu/menu_ui.hpp"
-#include "natives/invoker.hpp"
 #include "natives/natives.hpp"
 
 extern void RequestMenuUnhook();
@@ -835,7 +836,6 @@ void GiveAllWeapons(Natives::Ped ped) {
 
 void MaxUpgradeVehicle(Natives::Vehicle veh) {
     VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
-    // Performance mod slots: 11 Engine, 12 Brakes, 13 Transmission, 15 Suspension, 16 Armor, 18 Turbo
     const int slots[] = { 11, 12, 13, 15, 16 };
     for (int slot : slots) {
         const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, slot);
@@ -880,7 +880,6 @@ void ProcessPendingVehicleSpawn() {
     }
 
     const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
-    // Inside a vehicle: replace it in place.
     const bool replace = PED::IS_PED_IN_ANY_VEHICLE(ped, false);
     Natives::Vehicle old_veh = replace ? PED::GET_VEHICLE_PED_IS_IN(ped, false) : 0;
     const Natives::Vector3 pos = replace
@@ -911,7 +910,7 @@ void TeleportEntity(Natives::Entity ent, float x, float y, float z) {
 }
 
 void TeleportToWaypoint() {
-    const Natives::Blip blip = HUD::GET_FIRST_BLIP_INFO_ID(8); // 8 = Waypoint
+    const Natives::Blip blip = HUD::GET_FIRST_BLIP_INFO_ID(8);
     if (!HUD::DOES_BLIP_EXIST(blip)) {
         MenuUI::Toast("~y~Set a waypoint on the map first.");
         return;
@@ -980,8 +979,8 @@ void ApplyPerFrameWeaponMods(Natives::Player player, Natives::Ped ped) {
         PLAYER::SET_PLAYER_MELEE_WEAPON_DAMAGE_MODIFIER(player, 999.0f);
     }
 
-    if (g_settings.rapid_fire && PAD::IS_CONTROL_PRESSED(0, 24 /* RT/R2 */)) {
-        Natives::Vector3 start = PED::GET_PED_BONE_COORDS(ped, 0xDEAD /* SKEL_R_Hand */, 0.0f, 0.0f, 0.0f);
+    if (g_settings.rapid_fire && PAD::IS_CONTROL_PRESSED(0, 24)) {
+        Natives::Vector3 start = PED::GET_PED_BONE_COORDS(ped, 0xDEAD, 0.0f, 0.0f, 0.0f);
         Natives::Vector3 dir   = ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(ped, 0.0f, 150.0f, 0.0f);
         MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(start.x, start.y, start.z, dir.x, dir.y, dir.z, 250, true, cur_wep, ped, true, false, 1500.0f);
     }
@@ -1014,10 +1013,10 @@ void ApplyPerFrameWeaponMods(Natives::Player player, Natives::Ped ped) {
     }
 }
 
-bool g_flying = false;  // fly mode (L3 + Square)
+bool g_flying = false;
 
 void ApplyPerFrameVehicleMods(Natives::Ped ped) {
-    PED::SET_PED_CONFIG_FLAG(ped, 32 /* PED_FLAG_CAN_FLY_THRU_WINDSCREEN */, !g_settings.seatbelt);
+    PED::SET_PED_CONFIG_FLAG(ped, 32, !g_settings.seatbelt);
 
     if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return;
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
@@ -1026,10 +1025,9 @@ void ApplyPerFrameVehicleMods(Natives::Ped ped) {
     ENTITY::SET_ENTITY_INVINCIBLE(veh, g_settings.veh_god_mode);
     VEHICLE::SET_VEHICLE_GRAVITY(veh, !g_settings.no_veh_gravity);
 
-    // The L3 press used to fly or land never boosts; release L3 to arm it again.
     static bool horn_blocked = false;
-    const bool horn = PAD::IS_CONTROL_PRESSED(0, 86 /* L3 Horn */);
-    if (g_flying || PAD::IS_DISABLED_CONTROL_PRESSED(0, 203 /* Square */)) horn_blocked = true;
+    const bool horn = PAD::IS_CONTROL_PRESSED(0, 86);
+    if (g_flying || PAD::IS_DISABLED_CONTROL_PRESSED(0, 203)) horn_blocked = true;
     else if (!horn) horn_blocked = false;
     if (g_settings.horn_boost && horn && !horn_blocked) {
         VEHICLE::SET_VEHICLE_FORWARD_SPEED(veh, 65.0f);
@@ -1063,7 +1061,6 @@ void Call(uint64_t hash, A... args);
 bool Pressed(int control);
 bool JustPressed(int control);
 
-// ---- Player model, walk style, traffic, clock and drone ----
 constexpr const char* kModels[] = { "player_zero", "player_one", "player_two", "a_m_m_afriamer_01", "a_m_m_beach_01", "a_m_m_beach_02", "a_m_m_bevhills_01", "a_m_m_bevhills_02", "a_m_m_business_01", "a_m_m_eastsa_01", "a_m_m_eastsa_02", "a_m_m_farmer_01", "a_m_m_genfat_01", "a_m_m_golfer_01", "a_m_m_hasjew_01", "a_m_m_hillbilly_01", "a_m_m_indian_01", "a_m_m_ktown_01", "a_m_m_malibu_01", "a_m_m_mexcntry_01", "a_m_m_og_boss_01", "a_m_m_paparazzi_01", "a_m_m_polynesian_01", "a_m_m_rurmeth_01", "a_m_m_salton_01", "a_m_m_skater_01", "a_m_m_skidrow_01", "a_m_m_socenlat_01", "a_m_m_soucent_01", "a_m_m_tennis_01", "a_m_m_tourist_01", "a_m_m_tramp_01", "a_m_m_tranvest_01",
     "a_m_y_beach_01", "a_m_y_beachvesp_01", "a_m_y_bevhills_01", "a_m_y_breakdance_01", "a_m_y_busicas_01", "a_m_y_business_01", "a_m_y_business_02", "a_m_y_business_03", "a_m_y_cyclist_01", "a_m_y_downtown_01", "a_m_y_eastsa_01", "a_m_y_epsilon_01", "a_m_y_gay_01", "a_m_y_genstreet_01", "a_m_y_golfer_01", "a_m_y_hipster_01", "a_m_y_hipster_02", "a_m_y_hipster_03", "a_m_y_indian_01", "a_m_y_jetski_01", "a_m_y_juggalo_01", "a_m_y_ktown_01", "a_m_y_latino_01", "a_m_y_methhead_01", "a_m_y_mexthug_01", "a_m_y_motox_01", "a_m_y_musclbeac_01", "a_m_y_polynesian_01", "a_m_y_runner_01", "a_m_y_salton_01", "a_m_y_skater_01", "a_m_y_soucent_01", "a_m_y_stbla_01", "a_m_y_stlat_01", "a_m_y_stwhi_01", "a_m_y_sunbathe_01", "a_m_y_surfer_01", "a_m_y_vindouche_01", "a_m_y_vinewood_01", "a_m_y_yoga_01", "g_m_y_ballaeast_01", "g_m_y_ballaorig_01", "g_m_y_famca_01", "g_m_y_famdnf_01", "g_m_y_famfor_01", "g_m_y_korean_01", "g_m_y_lost_01", "g_m_y_mexgoon_01", "g_m_y_salvagoon_01", "g_m_y_azteca_01", "g_m_m_armboss_01", "g_m_m_chiboss_01", "g_m_m_mexboss_01", "s_m_y_cop_01", "s_m_y_sheriff_01", "s_m_y_hwaycop_01", "s_m_y_swat_01", "s_m_y_ranger_01", "s_m_y_fireman_01", "s_m_m_paramedic_01", "s_m_m_doctor_01", "s_m_m_pilot_01", "s_m_y_pilot_01", "s_m_y_marine_01", "s_m_y_blackops_01", "s_m_m_security_01", "s_m_m_bouncer_01", "s_m_y_clown_01", "s_m_m_movalien_01", "s_m_m_movspace_01", "s_m_y_mime", "s_m_y_construct_01", "s_m_y_dealer_01", "s_m_y_prisoner_01", "s_m_y_valet_01", "s_m_y_waiter_01", "s_m_m_chemsec_01", "s_m_m_highsec_01", "s_m_m_gardener_01", "s_m_m_trucker_01", "u_m_y_zombie_01", "u_m_y_imporage", "u_m_y_rsranger_01", "u_m_y_pogo_01", "u_m_y_babyd", "u_m_y_juggernaut_01", "u_m_y_hippie_01", "u_m_m_jesus_01", "u_m_y_abner", "u_m_y_mani", "u_m_y_militarybum", "ig_lamardavis", "ig_lestercrest", "ig_jimmydisanto", "ig_davenorton", "ig_stevehains", "ig_wade", "ig_nervousron", "ig_trevor", "mp_m_freemode_01" };
 struct Walk { const char* name; const char* set; };
@@ -1114,10 +1111,8 @@ void StopDrone() {
     g_cam = 0;
 }
 
-// Free camera for photos; the player stays where he is.
 void UpdateDrone() {
     if (!g_drone) { StopDrone(); return; }
-    if (g_cam && !Natives::Invoker::Invoke<bool>(0x78411E34CF90EA8CULL, g_cam)) g_cam = 0;
     if (!g_cam) {
         const Natives::Vector3 c = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xCF141FCD0940B0A3ULL).ToVec3();
         const Natives::Vector3 r = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xD84A545408A3099AULL, 2).ToVec3();
@@ -1126,11 +1121,9 @@ void UpdateDrone() {
         Call(0x4CBC5D1BC117616BULL, g_cam, true);
         Call(0xE37AF9002E782BA0ULL, true, false, 0, true, false, 0);
     }
-    Call(0x4CBC5D1BC117616BULL, g_cam, true);
-    Call(0xE37AF9002E782BA0ULL, true, false, 0, true, false, 0);
     Call(0xD4510218399ED105ULL, 0);
     if (MenuUI::GetState().current_menu == MenuUI::SubmenuId::Closed) {
-        if (JustPressed(202)) { g_drone = false; StopDrone(); return; }  // Circle
+        if (JustPressed(202)) { g_drone = false; StopDrone(); return; }
         g_yaw -= Axis(1) * 3.0f;
         g_pitch -= Axis(2) * 3.0f;
         if (g_pitch > 89.0f) g_pitch = 89.0f;
@@ -1258,7 +1251,6 @@ void RenderWeaponsMenu() {
     MenuUI::EndFrame(nullptr);
 }
 
-// ---- Scripts, tint and fly mode (1.56 hashes) ----
 bool g_flames = false;
 bool g_drift = false;
 bool g_car_jump = false;
@@ -1278,23 +1270,49 @@ void TintVehicle() {
     }
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
     VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
-    Call(0xFE620ED8E0A3C209ULL, veh, 1);  // SET_VEHICLE_WINDOW_TINT (black)
+    Call(0xFE620ED8E0A3C209ULL, veh, 1);
 }
 
 void TintOption() {
     if (MenuUI::Option("Tint Vehicle", "Black tint on all windows.")) TintVehicle();
 }
 
+void HideLicensePlate() {
+    const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
+    if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
+        MenuUI::Toast("~y~Get in a vehicle first.");
+        return;
+    }
+    const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+
+    VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
+
+    // Try both plate holder (24) and plate type (25) mod slots
+    for (int modType : {24, 25}) {
+        const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, modType);
+        if (count > 0) {
+            VEHICLE::SET_VEHICLE_MOD(veh, modType, count - 1, false);
+        } else {
+            VEHICLE::SET_VEHICLE_MOD(veh, modType, -1, false);
+        }
+    }
+
+    // Clear plate text as fallback
+    Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
+
+    MenuUI::Toast("~g~License plate removed.");
+}
+
 int Rand(int lo, int hi);
 
 void Backfire(Natives::Vehicle veh) {
-    Call(0xEBEE7DC21AB44EC9ULL, "core");  // REQUEST_NAMED_PTFX_ASSET
+    Call(0xEBEE7DC21AB44EC9ULL, "core");
     if (!Natives::Invoker::Invoke<bool>(0x939D49C9FAA8139AULL, "core")) return;
     static constexpr const char* kBones[] = { "exhaust", "exhaust_2", "exhaust_3", "exhaust_4" };
     for (const char* name : kBones) {
         const int bone = Natives::Invoker::Invoke<int>(0x365DC1E8054AF31AULL, veh, name);
         if (bone < 0) continue;
-        Call(0xD03F4780B97A39AEULL, "core");  // USE_PARTICLE_FX_ASSET
+        Call(0xD03F4780B97A39AEULL, "core");
         Call(0x73F69F74011DDBCAULL, "veh_backfire", veh, 0.0f, 0.0f, 0.0f,
              0.0f, 0.0f, 0.0f, bone, Rand(18, 28) * 0.1f, false, false, false);
     }
@@ -1303,7 +1321,6 @@ void Backfire(Natives::Vehicle veh) {
 void SetCollision(Natives::Entity ent, bool on) { Call(0x44C48AC14D3C09EDULL, ent, on, true); }
 
 void UpdateFly(Natives::Ped ped) {
-    // L3 (209) + Square (203) toggles flying.
     if ((Pressed(209) && JustPressed(203)) || (Pressed(203) && JustPressed(209))) {
         g_flying = !g_flying;
         if (!g_flying && g_fly_ent) SetCollision(g_fly_ent, true);
@@ -1326,7 +1343,7 @@ void UpdateFly(Natives::Ped ped) {
     const float fx = -__builtin_sinf(yaw) * __builtin_cosf(pitch);
     const float fy = __builtin_cosf(yaw) * __builtin_cosf(pitch);
     const float fz = __builtin_sinf(pitch);
-    const float speed = Pressed(208) ? 4.0f : 1.0f;  // R2 = faster
+    const float speed = Pressed(208) ? 4.0f : 1.0f;
     const float move = (Pressed(32) ? speed : 0.0f) - (Pressed(33) ? speed : 0.0f);
     const float side = (Pressed(35) ? speed : 0.0f) - (Pressed(34) ? speed : 0.0f);
 
@@ -1335,13 +1352,12 @@ void UpdateFly(Natives::Ped ped) {
     p.y += fy * move + __builtin_sinf(yaw) * side;
     p.z += fz * move;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ent, p.x, p.y, p.z, true, true, true);
-    Call(0x1AB7223AC0702871ULL, ent, 0.0f, 0.0f, 0.0f);          // no velocity
-    Call(0xCF39804E8C88080EULL, ent, 0.0f, 0.0f, rot.z, 2, true);  // face camera
+    Call(0x1AB7223AC0702871ULL, ent, 0.0f, 0.0f, 0.0f);
+    Call(0xCF39804E8C88080EULL, ent, 0.0f, 0.0f, rot.z, 2, true);
 }
 
 bool g_speedo = false;
 
-// Small speedometer (based on ManoLy Speedometer).
 void SpeedoText(const char* text, float x, float y, float scale) {
     HUD::SET_TEXT_FONT(4);
     HUD::SET_TEXT_SCALE(scale, scale);
@@ -1369,6 +1385,7 @@ void DrawSpeedometer(Natives::Vehicle veh) {
 }
 
 bool g_speedo_fest = false;
+bool g_pop_sound = false;
 
 int Rand(int lo, int hi) {
     static uint32_t seed = 0x1234567u;
@@ -1376,8 +1393,6 @@ int Rand(int lo, int hi) {
     return lo + static_cast<int>((seed >> 16) % static_cast<uint32_t>(hi - lo + 1));
 }
 
-// Exhaust pops: short random bursts, mostly when lifting off the gas.
-// ---- Custom backfire sounds (WAV files in /data/mksr/Sounds) ----
 }  // namespace
 extern "C" {
 int32_t sceAudioOutInit(void);
@@ -1389,45 +1404,25 @@ int sceKernelUsleep(unsigned int microseconds);
 namespace {
 
 namespace Sound {
-constexpr int kCount = 4;            // 0 = burst, 1-3 = single pops
-constexpr int kMaxSamples = 192000;  // 2 s, stereo 48 kHz
+constexpr int kCount = 4;
+constexpr int kMaxSamples = 192000;
 constexpr int kBlock = 256 * 2;
 int16_t g_data[kCount][kMaxSamples];
 int g_len[kCount];
-// Each voice has its own pitch, volume and slice, so no two pops sound alike.
-struct Voice { int index; float pos, end, rate, volume; };
-Voice g_queue[8];
-volatile unsigned g_head = 0, g_tail = 0;
+volatile int g_request = -1;
 int g_port = -1;
-int g_state = 0;  // 0 = not started, 1 = ready, 2 = failed
+int g_state = 0;
 
 void* Thread(void*) {
     static int16_t block[kBlock];
-    Voice voices[4] = {};
-    int slot = 0;
+    int cur = -1, pos = 0;
     for (;;) {
-        while (g_tail != g_head) {
-            voices[slot] = g_queue[g_tail % 8];
-            slot = (slot + 1) % 4;
-            g_tail = g_tail + 1;
-        }
-        bool any = false;
-        for (const Voice& v : voices) any = any || v.pos < v.end;
-        if (!any) { sceKernelUsleep(4000); continue; }
-        for (int i = 0; i < kBlock; i += 2) {
-            float mix = 0.0f;
-            for (Voice& v : voices) {
-                if (v.pos >= v.end) continue;
-                const float left = v.end - v.pos;
-                const float fade = left < 2000.0f ? left / 2000.0f : 1.0f;
-                mix += g_data[v.index][static_cast<int>(v.pos) * 2] * v.volume * fade;
-                v.pos += v.rate;
-            }
-            if (mix > 32000.0f) mix = 32000.0f;
-            if (mix < -32000.0f) mix = -32000.0f;
-            block[i] = block[i + 1] = static_cast<int16_t>(mix);
-        }
+        const int req = g_request;
+        if (req >= 0) { g_request = -1; cur = req; pos = 0; }
+        if (cur < 0) { sceKernelUsleep(5000); continue; }
+        for (int i = 0; i < kBlock; ++i) block[i] = pos < g_len[cur] ? g_data[cur][pos++] : 0;
         sceAudioOutOutput(g_port, block);
+        if (pos >= g_len[cur]) cur = -1;
     }
     return nullptr;
 }
@@ -1440,7 +1435,7 @@ bool Start() {
         char path[64];
         std::snprintf(path, sizeof(path), "/data/mksr/Sounds/mksr_%s.wav", kFiles[i]);
         std::FILE* f = std::fopen(path, "rb");
-        if (!f) { g_state = 0; return false; }  // allow retry after copying
+        if (!f) { g_state = 0; return false; }
         unsigned char header[44];
         if (std::fread(header, 1, 44, f) == 44) {
             g_len[i] = static_cast<int>(std::fread(g_data[i], 2, kMaxSamples, f));
@@ -1448,7 +1443,7 @@ bool Start() {
         std::fclose(f);
         if (g_len[i] <= 0) return false;
     }
-    sceAudioOutInit();  // already initialised by the game is fine
+    sceAudioOutInit();
     g_port = sceAudioOutOpen(0xFF, 0, 0, 256, 48000, 1);
     void* thread = nullptr;
     if (g_port < 0 || scePthreadCreate(&thread, nullptr, Thread, nullptr, "mksr_snd") != 0) return false;
@@ -1456,73 +1451,42 @@ bool Start() {
     return true;
 }
 
-// start/length are in sample frames; length 0 plays to the end.
-void Play(int index, float rate, float volume, int start = 0, int length = 0) {
-    if (!Start()) return;
-    const int frames = g_len[index] / 2;
-    int end = length > 0 ? start + length : frames;
-    if (end > frames) end = frames;
-    g_queue[g_head % 8] = { index, static_cast<float>(start), static_cast<float>(end), rate, volume };
-    g_head = g_head + 1;
-}
+void Play(int index) { if (Start()) g_request = index; }
 }  // namespace Sound
 
-void FlamePop(Natives::Vehicle veh) {
-    Backfire(veh);
-    const Natives::Vector3 p =
-        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
-    Call(0x748651DF4DA0A890ULL, p.x, p.y, p.z, 255, 130, 30, 4.5f, Rand(3, 8) * 1.0f);
-}
-
-float Vary(int lo, int hi) { return Rand(lo, hi) * 0.01f; }
-
-// Exhaust pops: a different pattern every time the gas is released.
 void UpdatePops(Natives::Vehicle veh) {
-    static int left = 0, next = 0, idle = 0;
-    static bool was_gas = false, crackle = false;
+    static int left = 0, next = 0;
+    static bool was_gas = false;
+    static int burst_until = 0;
     const int now = MISC::GET_FRAME_COUNT();
     const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    const float speed = ENTITY::GET_ENTITY_SPEED(veh);
+    const bool moving = ENTITY::GET_ENTITY_SPEED(veh) > 8.0f;
 
-    if (was_gas && !gas && speed > 8.0f) {
-        const int roll = Rand(1, 100);
-        crackle = false;
-        if (roll <= 10) {
-            left = 0;                              // nothing this time
-        } else if (roll <= 35) {
-            left = 1;                              // one bang
-        } else if (roll <= 55) {
-            left = Rand(2, 3);                     // a few uneven pops
-        } else {
-            const bool full = roll > 78;           // crackle, short or long
-            const int length = full ? 0 : Rand(14000, 36000);
-            Sound::Play(0, Vary(88, 115), Vary(70, 100), full ? 0 : Rand(0, 24000), length);
-            crackle = true;
-            left = full ? Rand(7, 11) : Rand(3, 5);
+    if (left == 0) {
+        if (was_gas && !gas && moving) {
+            left = Rand(6, 12);
+            next = now + Rand(1, 3);
+            if (g_pop_sound) Sound::Play(0);
+            burst_until = now + 45;
+        } else if (gas && moving && now >= next) {
+            left = Rand(2, 4);
         }
-        next = now + Rand(2, 9);
-    } else if (gas && speed > 8.0f && left == 0 && now >= idle) {
-        if (idle) { left = 1; crackle = false; next = now; }  // lone pop
-        idle = now + Rand(60, 210);
     }
     was_gas = gas;
     if (left == 0 || now < next) return;
 
-    FlamePop(veh);
-    if (!crackle) Sound::Play(Rand(1, 3), Vary(80, 125), Vary(55, 100));
+    Backfire(veh);
+    const Natives::Vector3 p =
+        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(veh, 0.0f, -2.4f, -0.3f);
+    Call(0x748651DF4DA0A890ULL, p.x, p.y, p.z, 255, 130, 30, 4.5f, 6.0f);
+    if (g_pop_sound && now >= burst_until) Sound::Play(Rand(1, 3));
     --left;
-    if (crackle && left == 0 && Rand(0, 1)) {      // sometimes a last bang
-        crackle = false;
-        left = 1;
-        next = now + Rand(8, 18);
-        return;
-    }
-    next = now + (crackle ? Rand(3, 8) : Rand(4, 16));
+    next = now + (left > 0 ? Rand(4, 8) : Rand(45, 110));
 }
 
 void DialPoint(float deg, float radius, float& x, float& y) {
     const float a = deg * 0.0174533f;
-    x = 0.905f + __builtin_sinf(a) * radius * 0.5625f;  // 16:9 screen
+    x = 0.905f + __builtin_sinf(a) * radius * 0.5625f;
     y = 0.845f - __builtin_cosf(a) * radius;
 }
 
@@ -1538,13 +1502,13 @@ void DrawFestSpeedometer(Natives::Vehicle veh) {
 
     constexpr float r = 0.085f;
     constexpr int kSlices = 24;
-    for (int i = 0; i < kSlices; ++i) {  // round dark face
+    for (int i = 0; i < kSlices; ++i) {
         const float dy = -r + (i + 0.5f) * (2.0f * r / kSlices);
         const float w = 2.0f * __builtin_sqrtf(r * r - dy * dy) * 0.5625f;
         GRAPHICS::DRAW_RECT(0.905f, 0.845f + dy, w, 2.0f * r / kSlices, 10, 10, 14, 185);
     }
     float x, y;
-    for (int i = 0; i <= 45; ++i) {  // outer arc
+    for (int i = 0; i <= 45; ++i) {
         const float v = i * 0.2f;
         const bool lit = v <= revs, red = v >= 7.0f;
         if (!lit && !red) continue;
@@ -1566,7 +1530,6 @@ void DrawFestSpeedometer(Natives::Vehicle veh) {
     SpeedoText("KM/H", 0.896f, 0.903f, 0.20f);
 }
 
-// Hazard lights: natural game blink, remembered per vehicle.
 struct HazardEntry { Natives::Vehicle veh = 0; bool on = false; };
 constexpr int kMaxHazardEntries = 16;
 HazardEntry g_hazard_entries[kMaxHazardEntries];
@@ -1607,27 +1570,17 @@ void ApplyScripts(Natives::Ped ped) {
     UpdateHazard(veh);
     if (g_speedo) DrawSpeedometer(veh);
     if (g_speedo_fest) DrawFestSpeedometer(veh);
-    // Shift drift: hold L1 to slide, keep R2 to carry the drift.
-    // With Shift Drift on, L1 only drifts: no weapon, no shooting, no aim camera.
-    if (g_drift) {
-        static constexpr int kAim[] = { 25, 68, 91 };
-        for (int c : kAim) PAD::DISABLE_CONTROL_ACTION(0, c, true);
-        if (Pressed(205)) {
-            static constexpr int kFire[] = { 24, 69, 70, 92, 114, 331 };
-            for (int c : kFire) PAD::DISABLE_CONTROL_ACTION(0, c, true);
-        }
-    }
-    const bool drifting = g_drift && Pressed(205);
-    Call(0xF8EC8E90E8D24CA7ULL, veh, drifting);  // SET_VEHICLE_REDUCE_GRIP
+    const bool drifting = g_drift && (Pressed(37) || Pressed(205));
+    Call(0xF8EC8E90E8D24CA7ULL, veh, drifting);
     if (drifting && PAD::IS_CONTROL_PRESSED(0, 71)) {
         const float v = ENTITY::GET_ENTITY_SPEED(veh);
-        if (v > 5.0f && v < 40.0f) {  // gentle push so speed does not die
+        if (v > 5.0f && v < 40.0f) {
             ENTITY::APPLY_FORCE_TO_ENTITY(veh, 1, 0.0f, 0.22f, 0.0f, 0.0f, 0.0f, 0.0f,
                                           0, true, true, true, false, true);
         }
     }
     if (g_flames) UpdatePops(veh);
-    if (g_car_jump && !g_flying && JustPressed(210)) {  // R3
+    if (g_car_jump && !g_flying && JustPressed(210)) {
         ENTITY::APPLY_FORCE_TO_ENTITY(veh, 1, 0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f,
                                       0, false, true, true, false, true);
     }
@@ -1640,9 +1593,10 @@ void RenderVehiclesMenu() {
     MenuUI::SubmenuLink("Vehicle Spawner", MenuUI::SubmenuId::VehicleSpawner, "Browse and spawn vehicles by class.");
     MenuUI::SubmenuLink("Tuning & Paint", MenuUI::SubmenuId::Tuning, "Parts, color and plate.");
     TintOption();
-    if (MenuUI::Toggle("Exhaust & Pops", g_flames, "Flames with pop sounds.") && g_flames && !Sound::Start()) {
-        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
+    if (MenuUI::Option("Remove License Plate", "Hide the license plate completely.")) {
+        HideLicensePlate();
     }
+    MenuUI::Toggle("Exhaust Flames", g_flames, "Fire from the exhaust.");
     MenuUI::Toggle("Shift Drift", g_drift, "Hold L1 while driving to drift.");
     if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
     if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
@@ -1654,6 +1608,9 @@ void RenderVehiclesMenu() {
             if (cur) SetVehicleHazard(cur, haz);
             else MenuUI::Toast("~y~Get in a vehicle first.");
         }
+    }
+    if (MenuUI::Toggle("Pop Sound", g_pop_sound, "Sound for exhaust flames.") && g_pop_sound && !Sound::Start()) {
+        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
     }
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
@@ -1693,7 +1650,6 @@ void RenderVehicleSpawner() {
     MenuUI::EndFrame(nullptr);
 }
 
-// Favorites are saved on the console so they survive restarts.
 constexpr const char* kFavPath = "/data/GoldHEN/mksr_favorites.txt";
 constexpr int kMaxFav = 700;
 constexpr int kFavLen = 32;
@@ -1889,7 +1845,6 @@ void RenderWorldMenu() {
     MenuUI::EndFrame(nullptr);
 }
 
-// ---- Saved settings ----
 }  // namespace
 extern "C" int sceKernelMkdir(const char* path, uint16_t mode);
 namespace {
@@ -1910,7 +1865,7 @@ int SavedList(Saved* out) {
 #undef F
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
         { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
-        { "speedo_fest", &g_speedo_fest, nullptr },
+        { "speedo_fest", &g_speedo_fest, nullptr }, { "pop_sound", &g_pop_sound, nullptr },
         { "traffic", nullptr, &g_traffic }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
     };
@@ -1937,7 +1892,7 @@ void SaveSettings() {
 
 void LoadSettings() {
     std::FILE* f = std::fopen(kSettingsPath, "r");
-    if (!f) return;  // first run: God Mode on, Pop Sound off
+    if (!f) return;
     Saved list[48];
     const int n = SavedList(list);
     char line[48];
@@ -1961,7 +1916,6 @@ void LoadSettings() {
     if (g_settings.freeze_time) { g_frozen_hour = CLOCK::GET_CLOCK_HOURS(); CLOCK::PAUSE_CLOCK(true); }
 }
 
-// ---- Vehicle tuning, paint and plate ----
 struct ModSlot { const char* name; int type; };
 constexpr ModSlot kMods[] = { {"Spoiler",0}, {"Front Bumper",1}, {"Rear Bumper",2}, {"Side Skirts",3},
     {"Exhaust",4}, {"Grille",6}, {"Hood",7}, {"Fenders",8}, {"Roof",10}, {"Engine",11},
@@ -1972,7 +1926,7 @@ constexpr Paint kPaints[] = { {"Black",0,0,0}, {"White",245,245,245}, {"Silver",
     {"Yellow",250,210,0}, {"Lime",120,230,20}, {"Green",0,130,40}, {"Cyan",0,220,230},
     {"Blue",20,70,220}, {"Navy",8,20,80}, {"Purple",110,30,200}, {"Violet",150,100,255},
     {"Pink",240,50,150}, {"Gold",200,160,60}, {"Brown",90,55,25} };
-int g_paint_target = 0;  // 0 both, 1 primary, 2 secondary
+int g_paint_target = 0;
 int g_mod_index[25];
 
 Natives::Vehicle CurrentVehicle() {
@@ -1989,19 +1943,11 @@ void RenderTuningMenu() {
         MenuUI::Option("Get in a vehicle first");
     } else {
         VEHICLE::SET_VEHICLE_MOD_KIT(veh, 0);
-        // Left/Right picks a part; 0 is stock. Some cars include a no-bumper part.
         for (const ModSlot& m : kMods) {
+            if (!MenuUI::Option(m.name, "Press X for the next part.")) continue;
             const int count = VEHICLE::GET_NUM_VEHICLE_MODS(veh, m.type);
-            static char labels[25][40];  // one buffer per row
-            char* label = labels[m.type];
-            std::snprintf(label, 40, "%s  < %d/%d >", m.name, g_mod_index[m.type], count);
-            MenuUI::Option(label, count > 0 ? "Left/Right to change." : "Not available for this car.");
-            if (count <= 0 || MenuUI::GetState().option_count - 1 != MenuUI::GetState().option_index) continue;
-            int step = 0;
-            if (MenuUI::GetState().just_pressed_right) step = 1;
-            if (MenuUI::GetState().just_pressed_left) step = count;
-            if (!step) continue;
-            g_mod_index[m.type] = (g_mod_index[m.type] + step) % (count + 1);
+            if (count <= 0) { MenuUI::Toast("~y~Not available for this car."); continue; }
+            g_mod_index[m.type] = (g_mod_index[m.type] + 1) % (count + 1);
             VEHICLE::SET_VEHICLE_MOD(veh, m.type, g_mod_index[m.type] - 1, false);
         }
         if (MenuUI::Option("Turbo", "Add turbo.")) VEHICLE::TOGGLE_VEHICLE_MOD(veh, 18, true);
@@ -2010,18 +1956,6 @@ void RenderTuningMenu() {
             static int tint = 0;
             tint = (tint + 1) % 4;
             Call(0xFE620ED8E0A3C209ULL, veh, tint);
-        }
-        if (MenuUI::Option("Hide Plate (Test)", "Experimental. X tries the next type.")) {
-            static constexpr int kTypes[] = { -1, 6, 13, 255 };
-            static int next = 0;
-            static char msg[32];
-            std::snprintf(msg, sizeof(msg), "Plate type %d", kTypes[next]);
-            Call(0x05D3F682DDA06C20ULL, veh, kTypes[next]);
-            next = (next + 1) % 4;
-            MenuUI::Toast(msg);
-        }
-        if (MenuUI::Option("Clear Plate", "Remove the plate text.")) {
-            Call(0x3FEAE59CDE6D3946ULL, veh, "        ");
         }
     }
     MenuUI::EndFrame(nullptr);
@@ -2065,6 +1999,10 @@ void Tick() {
     const Natives::Player player = PLAYER::PLAYER_ID();
     const Natives::Ped ped       = PLAYER::PLAYER_PED_ID();
     if (!ENTITY::DOES_ENTITY_EXIST(ped)) return;
+
+    if (g_drift) {
+        PAD::DISABLE_CONTROL_ACTION(0, 37, true);
+    }
 
     static bool first = true;
     if (first) { first = false; g_settings.god_mode = true; LoadSettings(); }
