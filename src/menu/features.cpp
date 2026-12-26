@@ -1,4 +1,3 @@
-
 #include "menu/features.hpp"
 
 #include <cstdio>
@@ -1392,7 +1391,10 @@ namespace {
 namespace Sound {
 constexpr int kCount = 6;            // 0 = burst, 1-3 = pops, 4 = car's own sound
 bool g_custom = false;
-constexpr int kMaxSamples = 192000;  // 2 s, stereo 48 kHz
+constexpr int kMaxSamples = 400000;
+constexpr int kLongSamples = 1500000;  // about 15 s for the crackle recording
+constexpr int kLoopStart = 491519;        // frame where the repeating tail begins
+int16_t g_long[kLongSamples];  // 2 s, stereo 48 kHz
 constexpr int kBlock = 256 * 2;
 int16_t g_data[kCount][kMaxSamples];
 int g_len[kCount];
@@ -1402,6 +1404,8 @@ Voice g_queue[8];
 volatile unsigned g_head = 0, g_tail = 0;
 int g_port = -1;
 volatile float g_engine_rate = 1.0f, g_engine_volume = 0.0f;  // slot 5 loops
+volatile int g_loop_slot = 0;
+volatile bool g_loop_on = false;  // continuous crackle
 int g_state = 0;  // 0 = not started, 1 = ready, 2 = failed
 
 void* Thread(void*) {
@@ -1409,6 +1413,8 @@ void* Thread(void*) {
     Voice voices[4] = {};
     int slot = 0;
     float engine_pos = 0.0f;
+    int loop_pos = 0;
+    float loop_gain = 0.0f;
     for (;;) {
         while (g_tail != g_head) {
             voices[slot] = g_queue[g_tail % 8];
@@ -1418,6 +1424,9 @@ void* Thread(void*) {
         const float engine_volume = g_engine_volume;
         const int engine_frames = g_len[5] / 2;
         bool any = engine_volume > 0.0f && engine_frames > 0;
+        const int loop_slot = g_loop_slot;
+        const int loop_frames = g_len[loop_slot] / 2;
+        any = any || (loop_frames > 0 && (g_loop_on || loop_gain > 0.0f));
         for (const Voice& v : voices) any = any || v.pos < v.end;
         if (!any) { sceKernelUsleep(4000); continue; }
         for (int i = 0; i < kBlock; i += 2) {
@@ -1433,6 +1442,20 @@ void* Thread(void*) {
                 if (engine_pos >= engine_frames) engine_pos = 0.0f;
                 mix += g_data[5][static_cast<int>(engine_pos) * 2] * engine_volume;
                 engine_pos += g_engine_rate;
+            }
+            if (loop_frames > 0) {
+                loop_gain += g_loop_on ? 0.002f : -0.0004f;  // quick in, soft out
+                if (loop_gain > 0.95f) loop_gain = 0.95f;
+                if (loop_gain < 0.0f) loop_gain = 0.0f;
+                if (!g_loop_on && loop_gain == 0.0f) loop_pos = 0;  // next time from the start
+                if (loop_gain > 0.0f) {
+                    const int16_t* src = loop_slot == 0 ? g_long : g_data[loop_slot];
+                    if (loop_pos >= loop_frames) {
+                        loop_pos = (loop_slot == 0 && loop_frames > kLoopStart) ? kLoopStart : 0;
+                    }
+                    mix += src[loop_pos * 2] * loop_gain;
+                    ++loop_pos;
+                }
             }
             if (mix > 32000.0f) mix = 32000.0f;
             if (mix < -32000.0f) mix = -32000.0f;
@@ -1454,7 +1477,8 @@ bool Start() {
         if (!f) { g_state = 0; return false; }  // allow retry after copying
         unsigned char header[44];
         if (std::fread(header, 1, 44, f) == 44) {
-            g_len[i] = static_cast<int>(std::fread(g_data[i], 2, kMaxSamples, f));
+            g_len[i] = static_cast<int>(i == 0 ? std::fread(g_long, 2, kLongSamples, f)
+                                              : std::fread(g_data[i], 2, kMaxSamples, f));
         }
         std::fclose(f);
         if (g_len[i] <= 0) return false;
@@ -1467,22 +1491,6 @@ bool Start() {
     return true;
 }
 
-// start/length are in sample frames; length 0 plays to the end.
-void Play(int index, float rate, float volume, int start = 0, int length = 0) {
-    if (!Start()) return;
-    if (g_custom) {  // this car has its own file
-        const int total = g_len[4] / 2;
-        if (index != 0) { length = 12000; start = total > 24000 ? (start + g_head * 7919) % (total - 12000) : 0; }
-        else if (length > 0 && start + length > total) start = 0;
-        index = 4;
-        rate = 1.0f + (rate - 1.0f) * 0.3f;
-    }
-    const int frames = g_len[index] / 2;
-    int end = length > 0 ? start + length : frames;
-    if (end > frames) end = frames;
-    g_queue[g_head % 8] = { index, static_cast<float>(start), static_cast<float>(end), rate, volume };
-    g_head = g_head + 1;
-}
 // Optional per-car sound: /data/mksr/Sounds/<model>.wav
 void LoadForCar(const char* name) {
     g_custom = false;
@@ -1515,10 +1523,13 @@ bool LoadEngine(const char* name) {
     std::fclose(f);
     return g_len[5] > 0;
 }
+void Loop(bool on) {
+    if (on && !Start()) return;
+    g_loop_slot = g_custom ? 4 : 0;
+    g_loop_on = on;
+}
 void Engine(float rate, float volume) { g_engine_rate = rate; g_engine_volume = volume; }
 }  // namespace Sound
-
-bool g_custom_engine = false;
 
 const char* ModelName(Natives::Hash model) {
     for (const VehicleCategory& c : kVehicleCategories) {
@@ -1528,6 +1539,9 @@ const char* ModelName(Natives::Hash model) {
     }
     return nullptr;
 }
+
+bool g_custom_engine = false;
+
 
 // Pitch follows speed and gear; the game engine is swapped to a quiet electric one.
 void UpdateEngine(Natives::Vehicle veh) {
@@ -1556,6 +1570,7 @@ void UpdateEngine(Natives::Vehicle veh) {
     Sound::Engine(0.75f + revs * 0.8f + (gas ? 0.1f : 0.0f), gas ? 0.8f : 0.45f);
 }
 
+
 void FlamePop(Natives::Vehicle veh) {
     Backfire(veh);
     const Natives::Vector3 p =
@@ -1563,63 +1578,46 @@ void FlamePop(Natives::Vehicle veh) {
     Call(0x748651DF4DA0A890ULL, p.x, p.y, p.z, 255, 130, 30, 4.5f, Rand(3, 8) * 1.0f);
 }
 
-float Vary(int lo, int hi) { return Rand(lo, hi) * 0.01f; }
 
-// Exhaust pops: a different pattern every time the gas is released.
+bool g_flame_on_x = false;
+
+// Crackle keeps going for as long as the gas is released while moving.
 void UpdatePops(Natives::Vehicle veh) {
-    static int left = 0, next = 0, idle = 0;
-    static bool was_gas = false, crackle = false;
+    static bool armed = false;
+    static int next = 0;
     static Natives::Hash car = 0;
     const Natives::Hash model = static_cast<Natives::Hash>(
         Natives::Invoker::Invoke<int>(0x4B423FAA24E8ABF0ULL, veh));
     if (model != car) {  // changed car: look for its own sound
         car = model;
-        const char* name = nullptr;
-        for (const VehicleCategory& c : kVehicleCategories) {
-            for (int i = 0; i < c.count; ++i) {
-                if (Natives::Joaat(c.items[i].model) == model) name = c.items[i].model;
+        Sound::LoadForCar(ModelName(model));
+    }
+
+    const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
+    const bool moving = ENTITY::GET_ENTITY_SPEED(veh) > 8.0f;
+    if (gas) armed = true;
+    if (!moving) armed = false;
+    const bool popping = armed && !gas && moving;
+    Sound::Loop(popping);
+
+    const int now = MISC::GET_FRAME_COUNT();
+    if (g_flame_on_x) {
+        static int fire_until = 0;
+        if (MenuUI::GetState().current_menu == MenuUI::SubmenuId::Closed) {
+            PAD::DISABLE_CONTROL_ACTION(0, 73, true);  // X no longer ducks
+            if (popping && PAD::IS_DISABLED_CONTROL_JUST_PRESSED(0, 201)) {
+                fire_until = now + Rand(90, 180);  // 3 to 6 seconds
             }
         }
-        Sound::LoadForCar(name);
-    }
-    const int now = MISC::GET_FRAME_COUNT();
-    const bool gas = PAD::IS_CONTROL_PRESSED(0, 71);
-    const float speed = ENTITY::GET_ENTITY_SPEED(veh);
-
-    if (was_gas && !gas && speed > 8.0f) {
-        const int roll = Rand(1, 100);
-        crackle = false;
-        if (roll <= 10) {
-            left = 0;                              // nothing this time
-        } else if (roll <= 35) {
-            left = 1;                              // one bang
-        } else if (roll <= 55) {
-            left = Rand(2, 3);                     // a few uneven pops
-        } else {
-            const bool full = roll > 78;           // crackle, short or long
-            const int length = full ? 0 : Rand(14000, 36000);
-            Sound::Play(0, Vary(88, 115), Vary(70, 100), full ? 0 : Rand(0, 24000), length);
-            crackle = true;
-            left = full ? Rand(7, 11) : Rand(3, 5);
-        }
-        next = now + Rand(2, 9);
-    } else if (gas && speed > 8.0f && left == 0 && now >= idle) {
-        if (idle) { left = 1; crackle = false; next = now; }  // lone pop
-        idle = now + Rand(60, 210);
-    }
-    was_gas = gas;
-    if (left == 0 || now < next) return;
-
-    FlamePop(veh);
-    if (!crackle) Sound::Play(Rand(1, 3), Vary(80, 125), Vary(55, 100));
-    --left;
-    if (crackle && left == 0 && Rand(0, 1)) {      // sometimes a last bang
-        crackle = false;
-        left = 1;
-        next = now + Rand(8, 18);
+        if (!popping) fire_until = 0;  // never fire without popping
+        if (now >= fire_until || now < next) return;
+        FlamePop(veh);
+        next = now + 3;
         return;
     }
-    next = now + (crackle ? Rand(3, 8) : Rand(4, 16));
+    if (!popping || now < next) return;
+    FlamePop(veh);
+    next = now + Rand(4, 14);
 }
 
 void DialPoint(float deg, float radius, float& x, float& y) {
@@ -1704,6 +1702,7 @@ void UpdateHazard(Natives::Vehicle veh) {
 
 void ApplyScripts(Natives::Ped ped) {
     UpdateFly(ped);
+    if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) Sound::g_loop_on = false;
     UpdateEngine(PED::IS_PED_IN_ANY_VEHICLE(ped, false) ? PED::GET_VEHICLE_PED_IS_IN(ped, false) : 0);
     if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return;
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
@@ -1730,6 +1729,7 @@ void ApplyScripts(Natives::Ped ped) {
         }
     }
     if (g_flames) UpdatePops(veh);
+    else Sound::g_loop_on = false;
     if (g_car_jump && !g_flying && JustPressed(210)) {  // R3
         ENTITY::APPLY_FORCE_TO_ENTITY(veh, 1, 0.0f, 0.0f, 9.0f, 0.0f, 0.0f, 0.0f,
                                       0, false, true, true, false, true);
@@ -1748,6 +1748,7 @@ void RenderVehiclesMenu() {
     if (MenuUI::Toggle("Exhaust & Pops", g_flames, "Flames with pop sounds.") && g_flames && !Sound::Start()) {
         MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
     }
+    MenuUI::Toggle("Flames on X", g_flame_on_x, "While popping, hold X for fire.");
     MenuUI::Toggle("Shift Drift", g_drift, "Hold L1 while driving to drift.");
     if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
     if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
@@ -2014,7 +2015,7 @@ int SavedList(Saved* out) {
         F(freeze_time), F(blackout),
 #undef F
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
-        { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
+        { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
         { "speedo_fest", &g_speedo_fest, nullptr },
         { "traffic", nullptr, &g_traffic }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
