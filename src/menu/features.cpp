@@ -1761,6 +1761,170 @@ void ApplyScripts(Natives::Ped ped) {
     }
 }
 
+// ---- Car theft (mksr): locked cars, lock pick, smash, hotwire ----
+bool g_theft = false;
+Natives::Vehicle g_free_cars[24], g_wire_car = 0;
+int g_free_next = 0, g_pick = 0;
+
+bool IsFree(Natives::Vehicle v) {
+    for (Natives::Vehicle f : g_free_cars) if (f == v) return true;
+    return v == g_last_spawned_veh;
+}
+void MarkFree(Natives::Vehicle v) { g_free_cars[g_free_next++ % 24] = v; }
+
+void TheftHud(const char* text, float progress) {
+    GRAPHICS::DRAW_RECT(0.5f, 0.86f, 0.30f, 0.06f, 14, 10, 30, 200);
+    SpeedoText(text, 0.365f, 0.838f, 0.36f);
+    GRAPHICS::DRAW_RECT(0.365f + progress * 0.135f, 0.884f, progress * 0.27f, 0.006f, 150, 110, 255, 255);
+}
+
+void RaiseAlarm(Natives::Vehicle veh) {
+    Call(0xD45558BDBDE86734ULL, veh, true);
+    Call(0x495F6DB2481DBAEEULL, veh);
+    PLAYER::SET_PLAYER_WANTED_LEVEL(PLAYER::PLAYER_ID(), 1, false);
+    PLAYER::SET_PLAYER_WANTED_LEVEL_NOW(PLAYER::PLAYER_ID(), false);
+}
+
+// Security tier by model: 0 = old, 1 = modern, 2 = high-end with tracker.
+int Tier(Natives::Vehicle v) {
+    return static_cast<unsigned>(Natives::Invoker::Invoke<int>(0x4B423FAA24E8ABF0ULL, v)) % 3;
+}
+constexpr int kValue[] = { 4000, 12000, 35000 };
+Natives::Vehicle g_stolen = 0;
+int g_tracker = 0;
+
+// Fences are the Los Santos Customs shops: sell or respray stolen cars.
+void UpdateFence(Natives::Ped ped, Natives::Vehicle veh) {
+    static constexpr float kFence[][2] = { {-337.0f,-136.0f}, {731.0f,-1088.0f},
+        {-1155.0f,-2007.0f}, {1175.0f,2640.0f}, {110.0f,6626.0f} };
+    if (veh != g_stolen) return;
+    if (g_tracker > 0 && --g_tracker == 0) {
+        MenuUI::Toast("~r~Tracker found you. Respray it!");
+        PLAYER::SET_PLAYER_WANTED_LEVEL(PLAYER::PLAYER_ID(), 2, false);
+        PLAYER::SET_PLAYER_WANTED_LEVEL_NOW(PLAYER::PLAYER_ID(), false);
+    }
+    const Natives::Vector3 p = ENTITY::GET_ENTITY_COORDS(ped, true);
+    for (const auto& f : kFence) {
+        const float dx = p.x - f[0], dy = p.y - f[1];
+        if (dx * dx + dy * dy > 144.0f) continue;
+        PAD::DISABLE_CONTROL_ACTION(0, 22, true);
+        TheftHud("Fence - Square: sell  |  Circle: respray", 0.0f);
+        if (JustPressed(203)) {
+            AddStoryModeCash(kValue[Tier(veh)]);
+            g_stolen = 0;
+            g_tracker = 0;
+            Natives::Vehicle gone = veh;
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(gone, true, true);
+            VEHICLE::DELETE_VEHICLE(&gone);
+        } else if (JustPressed(202)) {
+            VEHICLE::SET_VEHICLE_CUSTOM_PRIMARY_COLOUR(veh, Rand(0, 255), Rand(0, 255), Rand(0, 255));
+            PLAYER::CLEAR_PLAYER_WANTED_LEVEL(PLAYER::PLAYER_ID());
+            g_tracker = 0;
+            MenuUI::Toast("~g~Resprayed. Tracker removed.");
+        }
+        return;
+    }
+}
+
+// Hotwire rings: each stick fills its own ring by rotating.
+float g_ring[2], g_angle[2];
+
+void DrawRing(float cx, float progress) {
+    constexpr int kDots = 36;
+    for (int i = 0; i < kDots; ++i) {
+        const float a = i * 6.2831853f / kDots;
+        const bool lit = i < progress * kDots;
+        GRAPHICS::DRAW_RECT(cx + __builtin_sinf(a) * 0.045f * 0.5625f, 0.74f - __builtin_cosf(a) * 0.045f,
+                            0.0045f, 0.008f, lit ? 150 : 60, lit ? 110 : 60, lit ? 255 : 75, lit ? 255 : 170);
+    }
+}
+
+bool UpdateHotwire() {
+    static constexpr int kAxis[2][2] = { { 30, 31 }, { 1, 2 } };  // left, right stick
+    PAD::DISABLE_CONTROL_ACTION(0, 1, true);  // camera stays still
+    PAD::DISABLE_CONTROL_ACTION(0, 2, true);
+    for (int k = 0; k < 2; ++k) {
+        const float x = Axis(kAxis[k][0]), y = Axis(kAxis[k][1]);
+        if (x * x + y * y < 0.5f) continue;
+        const float angle = __builtin_atan2f(y, x);
+        float d = __builtin_fabsf(angle - g_angle[k]);
+        if (d > 3.14159f) d = 6.2831853f - d;
+        g_angle[k] = angle;
+        if (d < 1.6f) g_ring[k] += d / 9.42f;  // one and a half turns
+        if (g_ring[k] > 1.0f) g_ring[k] = 1.0f;
+    }
+    DrawRing(0.45f, g_ring[0]);
+    DrawRing(0.55f, g_ring[1]);
+    SpeedoText("L", 0.447f, 0.722f, 0.45f);
+    SpeedoText("R", 0.547f, 0.722f, 0.45f);
+    TheftHud("Hotwire: rotate both sticks", (g_ring[0] + g_ring[1]) * 0.5f);
+    return g_ring[0] >= 1.0f && g_ring[1] >= 1.0f;
+}
+
+void UpdateTheft(Natives::Ped ped) {
+    if (!g_theft) return;
+    if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {  // hotwire a stolen car
+        const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+        UpdateFence(ped, veh);
+        if (veh != g_wire_car) return;
+        VEHICLE::SET_VEHICLE_ENGINE_ON(veh, false, true, true);
+        if (UpdateHotwire()) {
+            g_wire_car = 0;
+            VEHICLE::SET_VEHICLE_ENGINE_ON(veh, true, false, false);
+        }
+        return;
+    }
+    const Natives::Vector3 p = ENTITY::GET_ENTITY_COORDS(ped, true);
+    const Natives::Vehicle veh = Natives::Invoker::Invoke<Natives::Vehicle>(
+        0xF0CA45A211FFDCD9ULL, p.x, p.y, p.z, 3.5f, 0, 70);
+    if (!veh || IsFree(veh) ||
+        !Natives::Invoker::Invoke<bool>(0xC39AE5D390581AD5ULL, veh, -1, false)) {
+        g_pick = 0;
+        return;
+    }
+    Call(0x0B74F181ADFC39BFULL, veh, 2);
+    PAD::DISABLE_CONTROL_ACTION(0, 22, true);   // no jump on Square
+    PAD::DISABLE_CONTROL_ACTION(0, 140, true);  // no punch on Circle
+    // Waink-style scan: type, tool, tracker and resale value.
+    static constexpr const char* kInfo[] = {
+        "OLD  $4000  | Square: Slim Jim | Circle: smash",
+        "MODERN  $12000  | Square: Cloner | Circle: smash",
+        "HIGH END  $35000 TRACKER | Square: Cloner | Circle: smash" };
+    const int tier = Tier(veh);
+    const int need = tier == 0 ? 90 : 150;
+    g_pick = Pressed(203) ? g_pick + 1 : 0;
+    TheftHud(kInfo[tier], static_cast<float>(g_pick) / need);
+    const bool smash = JustPressed(202);
+    if (g_pick < need && !smash) return;
+    if (smash) {
+        Call(0x62DFD44586348C12ULL, veh, 0);
+        RaiseAlarm(veh);
+    } else if (Rand(1, 5) <= tier + 1) {
+        RaiseAlarm(veh);  // better cars trip the alarm more often
+    }
+    Call(0x0B74F181ADFC39BFULL, veh, 1);
+    MarkFree(veh);
+    g_stolen = veh;
+    g_tracker = tier == 2 ? 1800 : 0;          // about a minute of driving
+    g_wire_car = (tier == 0 || smash) ? veh : 0;  // a cloned key needs no hotwire
+    g_pick = 0;
+    g_ring[0] = g_ring[1] = 0.0f;
+}
+
+void RenderScriptsMenu() {
+    MenuUI::BeginFrame("mksr", "SCRIPTS");
+    MenuUI::Toggle("Car Theft", g_theft, "Parked cars are locked. Break in and hotwire.");
+    MenuUI::Toggle("Shift Drift", g_drift, "Hold L1 while driving to drift.");
+    if (MenuUI::Toggle("Exhaust & Pops", g_flames, "Flames with pop sounds.") && g_flames && !Sound::Start()) {
+        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
+    }
+    MenuUI::Toggle("Flames on X", g_flame_on_x, "While popping, hold X for fire.");
+    if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
+    if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
+    MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
+    MenuUI::EndFrame(nullptr);
+}
+
 void RenderVehiclesMenu() {
     MenuUI::BeginFrame("mksr", "VEHICLES");
     const Natives::Ped ped = PLAYER::PLAYER_PED_ID();
@@ -1770,13 +1934,6 @@ void RenderVehiclesMenu() {
     MenuUI::SubmenuLink("Engine Sound", MenuUI::SubmenuId::Engine, "Change how the car sounds.");
     MenuUI::SubmenuLink("Tuning & Paint", MenuUI::SubmenuId::Tuning, "Parts, color and plate.");
     TintOption();
-    if (MenuUI::Toggle("Exhaust & Pops", g_flames, "Flames with pop sounds.") && g_flames && !Sound::Start()) {
-        MenuUI::Toast("~r~Sound files missing in /data/mksr/Sounds");
-    }
-    MenuUI::Toggle("Flames on X", g_flame_on_x, "While popping, hold X for fire.");
-    MenuUI::Toggle("Shift Drift", g_drift, "Hold L1 while driving to drift.");
-    if (MenuUI::Toggle("Speedometer", g_speedo, "Small speed HUD while driving.") && g_speedo) g_speedo_fest = false;
-    if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
     {
         const Natives::Vehicle cur = PED::IS_PED_IN_ANY_VEHICLE(ped, false)
             ? PED::GET_VEHICLE_PED_IS_IN(ped, false) : 0;
@@ -1786,7 +1943,6 @@ void RenderVehiclesMenu() {
             else MenuUI::Toast("~y~Get in a vehicle first.");
         }
     }
-    MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Vehicle God Mode", g_settings.veh_god_mode);
     if (MenuUI::Option("Repair & Wash Vehicle")) {
         if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
@@ -2042,7 +2198,7 @@ int SavedList(Saved* out) {
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
         { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
         { "speedo_fest", &g_speedo_fest, nullptr },
-        { "traffic", nullptr, &g_traffic }, { "keybind", nullptr, &m.keybind_index },
+        { "car_theft", &g_theft, nullptr }, { "traffic", nullptr, &g_traffic }, { "language", nullptr, &m.language }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
     };
     int n = 0;
@@ -2206,6 +2362,8 @@ void RenderSettingsMenu() {
     static constexpr const char* kKeybinds[] = { "L1 + Right", "Right + Square", "R1 + Square" };
     MenuUI::ListOption("Open Keybind", kKeybinds, 3, st.keybind_index);
 
+    static constexpr const char* kLang[] = { "English", "Arabic" };
+    MenuUI::ListOption("Language", kLang, 2, st.language);
     if (MenuUI::Option("Save Settings", "Keep your options for next time.")) SaveSettings();
     if (MenuUI::Option("Reset All Mods")) {
         ResetAll();
@@ -2228,6 +2386,7 @@ void Tick() {
     UpdateModelAndWalk();
     UpdateTraffic();
     UpdateDrone();
+    UpdateTheft(ped);
     ProcessPendingVehicleSpawn();
     ApplyPerFramePlayerMods(player, ped);
     ApplyPerFrameWeaponMods(player, ped);
@@ -2245,10 +2404,11 @@ void RenderMenu() {
             MenuUI::BeginFrame("mksr", "MAIN MENU");
             MenuUI::SubmenuLink("Self / Player",   MenuUI::SubmenuId::Self,     "God mode, wanted level, speed, cash.");
             MenuUI::SubmenuLink("Weapons",         MenuUI::SubmenuId::Weapons,  "All weapons, infinite ammo, fun guns.");
-            MenuUI::SubmenuLink("ﺕﺍﺭﺎﻴﺳ",        MenuUI::SubmenuId::Vehicles, "Spawner, upgrades, boost, rainbow.");
-            MenuUI::SubmenuLink("المفضله",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
+            MenuUI::SubmenuLink("Vehicles",        MenuUI::SubmenuId::Vehicles, "Spawner, upgrades, boost, rainbow.");
+            MenuUI::SubmenuLink("Favorite",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
             MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
+            MenuUI::SubmenuLink("Scripts",         MenuUI::SubmenuId::Scripts,  "Drift, flames, speedometers.");
             MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Keybinds and reset.");
             MenuUI::EndFrame(nullptr);
             break;
@@ -2264,6 +2424,7 @@ void RenderMenu() {
         case MenuUI::SubmenuId::Tuning:           RenderTuningMenu(); break;
         case MenuUI::SubmenuId::Paint:            RenderPaintMenu(); break;
         case MenuUI::SubmenuId::Engine:           RenderEngineMenu(); break;
+        case MenuUI::SubmenuId::Scripts:          RenderScriptsMenu(); break;
         case MenuUI::SubmenuId::Weather:          RenderWeatherMenu(); break;
         case MenuUI::SubmenuId::World:            RenderWorldMenu(); break;
         case MenuUI::SubmenuId::Settings:         RenderSettingsMenu(); break;
