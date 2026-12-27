@@ -1761,8 +1761,10 @@ void ApplyScripts(Natives::Ped ped) {
     }
 }
 
+bool g_theft = false, g_slim_jim = false, g_cloner = false;
+void SaveSettings();
+
 // ---- Car theft (mksr): locked cars, lock pick, smash, hotwire ----
-bool g_theft = false;
 Natives::Vehicle g_free_cars[24], g_wire_car = 0;
 int g_free_next = 0, g_pick = 0;
 
@@ -1793,34 +1795,65 @@ constexpr int kValue[] = { 4000, 12000, 35000 };
 Natives::Vehicle g_stolen = 0;
 int g_tracker = 0;
 
-// Fences are the Los Santos Customs shops: sell or respray stolen cars.
+// Prices and timings follow CarTheftVI by Casarm (used with permission).
+
+// Takes money from the character being played; false if he cannot afford it.
+bool Pay(int amount) {
+    static constexpr const char* kStat[] = { "SP0_TOTAL_CASH", "SP1_TOTAL_CASH", "SP2_TOTAL_CASH" };
+    static constexpr const char* kChar[] = { "player_zero", "player_one", "player_two" };
+    const Natives::Hash model = static_cast<Natives::Hash>(Natives::Invoker::Invoke<int>(
+        0x4B423FAA24E8ABF0ULL, PLAYER::PLAYER_PED_ID()));
+    for (int i = 0; i < 3; ++i) {
+        if (Natives::Joaat(kChar[i]) != model) continue;
+        int cash = 0;
+        const Natives::Hash stat = Natives::Joaat(kStat[i]);
+        if (STATS::STAT_GET_INT(stat, &cash, -1) && cash >= amount) {
+            STATS::STAT_SET_INT(stat, cash - amount, true);
+            return true;
+        }
+    }
+    MenuUI::Toast("~r~Not enough money.");
+    return false;
+}
+
+// Fences are the Los Santos Customs shops: sell, respray, buy tools.
 void UpdateFence(Natives::Ped ped, Natives::Vehicle veh) {
     static constexpr float kFence[][2] = { {-337.0f,-136.0f}, {731.0f,-1088.0f},
         {-1155.0f,-2007.0f}, {1175.0f,2640.0f}, {110.0f,6626.0f} };
-    if (veh != g_stolen) return;
-    if (g_tracker > 0 && --g_tracker == 0) {
-        MenuUI::Toast("~r~Tracker found you. Respray it!");
+    const bool stolen = veh == g_stolen;
+    if (stolen && g_tracker > 0 && --g_tracker == 0) {
+        MenuUI::Toast("~r~A tracker alerted the police. Respray it!");
         PLAYER::SET_PLAYER_WANTED_LEVEL(PLAYER::PLAYER_ID(), 2, false);
         PLAYER::SET_PLAYER_WANTED_LEVEL_NOW(PLAYER::PLAYER_ID(), false);
     }
     const Natives::Vector3 p = ENTITY::GET_ENTITY_COORDS(ped, true);
     for (const auto& f : kFence) {
         const float dx = p.x - f[0], dy = p.y - f[1];
-        if (dx * dx + dy * dy > 144.0f) continue;
+        if (dx * dx + dy * dy > 100.0f || ENTITY::GET_ENTITY_SPEED(veh) > 1.0f) continue;
         PAD::DISABLE_CONTROL_ACTION(0, 22, true);
-        TheftHud("Fence - Square: sell  |  Circle: respray", 0.0f);
-        if (JustPressed(203)) {
+        TheftHud("Square: sell | Circle: respray $250 | R1: buy tool", 0.0f);
+        if (JustPressed(206)) {
+            if (!g_slim_jim) { if (Pay(750)) { g_slim_jim = true; SaveSettings(); MenuUI::Toast("~g~Slim Jim bought."); } }
+            else if (!g_cloner) { if (Pay(5000)) { g_cloner = true; SaveSettings(); MenuUI::Toast("~g~Key Cloner bought."); } }
+            else MenuUI::Toast("You have every tool.");
+        } else if (JustPressed(203)) {
+            if (!stolen) { MenuUI::Toast("The fence only buys cars you've stolen."); return; }
+            if (Natives::Invoker::Invoke<int>(0xE7B45027762DEFE7ULL, PLAYER::PLAYER_ID()) > 0) {
+                MenuUI::Toast("~y~Lose the cops first.");
+                return;
+            }
             AddStoryModeCash(kValue[Tier(veh)]);
             g_stolen = 0;
             g_tracker = 0;
             Natives::Vehicle gone = veh;
             ENTITY::SET_ENTITY_AS_MISSION_ENTITY(gone, true, true);
             VEHICLE::DELETE_VEHICLE(&gone);
-        } else if (JustPressed(202)) {
+        } else if (JustPressed(202) && Pay(250)) {
             VEHICLE::SET_VEHICLE_CUSTOM_PRIMARY_COLOUR(veh, Rand(0, 255), Rand(0, 255), Rand(0, 255));
+            VEHICLE::SET_VEHICLE_FIXED(veh);
             PLAYER::CLEAR_PLAYER_WANTED_LEVEL(PLAYER::PLAYER_ID());
             g_tracker = 0;
-            MenuUI::Toast("~g~Resprayed. Tracker removed.");
+            MenuUI::Toast("~g~Fresh paint. Tracker's gone.");
         }
         return;
     }
@@ -1829,14 +1862,62 @@ void UpdateFence(Natives::Ped ped, Natives::Vehicle veh) {
 // Hotwire rings: each stick fills its own ring by rotating.
 float g_ring[2], g_angle[2];
 
-void DrawRing(float cx, float progress) {
-    constexpr int kDots = 36;
+void DrawDisc(float cx, float cy, float r, int red, int green, int blue, int alpha) {
+    constexpr int kSlices = 12;
+    for (int i = 0; i < kSlices; ++i) {
+        const float dy = -r + (i + 0.5f) * (2.0f * r / kSlices);
+        GRAPHICS::DRAW_RECT(cx, cy + dy, 2.0f * __builtin_sqrtf(r * r - dy * dy) * 0.5625f,
+                            2.0f * r / kSlices, red, green, blue, alpha);
+    }
+}
+
+// Shapes matching the CarTheftVI pictures (used with Casarm's permission).
+void DarkLetter(const char* text, float x, float y, float scale) {
+    HUD::SET_TEXT_FONT(4);
+    HUD::SET_TEXT_SCALE(scale, scale);
+    HUD::SET_TEXT_COLOUR(30, 29, 34, 255);
+    HUD::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
+    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
+    HUD::END_TEXT_COMMAND_DISPLAY_TEXT(x, y);
+}
+
+void DrawBadge(float x, float y, float r, const char* letter) {  // badge_L / badge_R / glyph
+    DrawDisc(x, y, r, 30, 29, 34, 255);
+    DrawDisc(x, y, r * 0.84f, 250, 228, 240, 255);
+    DarkLetter(letter, x - r * 0.17f, y - r * 0.66f, r * 15.0f);
+}
+
+void DrawAlarmIcon(float x, float y, float r) {
+    DrawDisc(x, y, r, 62, 55, 60, 245);
+    DrawDisc(x, y, r * 0.63f, 227, 58, 66, 255);
+    GRAPHICS::DRAW_RECT(x, y - r * 0.12f, r * 0.09f, r * 0.45f, 255, 255, 255, 255);
+    GRAPHICS::DRAW_RECT(x, y + r * 0.28f, r * 0.09f, r * 0.14f, 255, 255, 255, 255);
+}
+
+void DrawKeyIcon(float x, float y, float r) {
+    DrawDisc(x, y, r, 62, 55, 60, 245);
+    DrawDisc(x - r * 0.2f, y, r * 0.26f, 227, 58, 66, 255);
+    DrawDisc(x - r * 0.2f, y, r * 0.11f, 62, 55, 60, 255);
+    GRAPHICS::DRAW_RECT(x + r * 0.12f, y, r * 0.34f, r * 0.14f, 227, 58, 66, 255);
+    GRAPHICS::DRAW_RECT(x + r * 0.14f, y + r * 0.15f, r * 0.05f, r * 0.18f, 227, 58, 66, 255);
+    GRAPHICS::DRAW_RECT(x + r * 0.25f, y + r * 0.15f, r * 0.05f, r * 0.18f, 227, 58, 66, 255);
+}
+
+// White ring that fills up; the L/R badge travels around it with the stick.
+void DrawRing(float cx, float progress, float sx, float sy, const char* label) {
+    constexpr int kDots = 72;
+    constexpr float cy = 0.5f, r = 0.095f;
+    const bool full = progress >= 1.0f;
     for (int i = 0; i < kDots; ++i) {
         const float a = i * 6.2831853f / kDots;
         const bool lit = i < progress * kDots;
-        GRAPHICS::DRAW_RECT(cx + __builtin_sinf(a) * 0.045f * 0.5625f, 0.74f - __builtin_cosf(a) * 0.045f,
-                            0.0045f, 0.008f, lit ? 150 : 60, lit ? 110 : 60, lit ? 255 : 75, lit ? 255 : 170);
+        GRAPHICS::DRAW_RECT(cx + __builtin_sinf(a) * r * 0.5625f, cy - __builtin_cosf(a) * r,
+                            0.006f, 0.0105f, full && lit ? 110 : 255, 255, full && lit ? 150 : 255,
+                            lit ? 255 : 70);
     }
+    float a = MISC::GET_FRAME_COUNT() * 0.09f;  // idle: orbit slowly to show the motion
+    if (sx * sx + sy * sy > 0.25f) a = __builtin_atan2f(sx, -sy);
+    DrawBadge(cx + __builtin_sinf(a) * r * 0.5625f, cy - __builtin_cosf(a) * r, 0.032f, label);
 }
 
 bool UpdateHotwire() {
@@ -1853,10 +1934,8 @@ bool UpdateHotwire() {
         if (d < 1.6f) g_ring[k] += d / 9.42f;  // one and a half turns
         if (g_ring[k] > 1.0f) g_ring[k] = 1.0f;
     }
-    DrawRing(0.45f, g_ring[0]);
-    DrawRing(0.55f, g_ring[1]);
-    SpeedoText("L", 0.447f, 0.722f, 0.45f);
-    SpeedoText("R", 0.547f, 0.722f, 0.45f);
+    DrawRing(0.42f, g_ring[0], Axis(30), Axis(31), "L");
+    DrawRing(0.58f, g_ring[1], Axis(1), Axis(2), "R");
     TheftHud("Hotwire: rotate both sticks", (g_ring[0] + g_ring[1]) * 0.5f);
     return g_ring[0] >= 1.0f && g_ring[1] >= 1.0f;
 }
@@ -1868,7 +1947,9 @@ void UpdateTheft(Natives::Ped ped) {
         UpdateFence(ped, veh);
         if (veh != g_wire_car) return;
         VEHICLE::SET_VEHICLE_ENGINE_ON(veh, false, true, true);
-        if (UpdateHotwire()) {
+        if (Tier(veh) > 0 && !g_cloner) {
+            TheftHud("Needs a cloned key", 0.0f);
+        } else if (UpdateHotwire()) {
             g_wire_car = 0;
             VEHICLE::SET_VEHICLE_ENGINE_ON(veh, true, false, false);
         }
@@ -1885,29 +1966,75 @@ void UpdateTheft(Natives::Ped ped) {
     Call(0x0B74F181ADFC39BFULL, veh, 2);
     PAD::DISABLE_CONTROL_ACTION(0, 22, true);   // no jump on Square
     PAD::DISABLE_CONTROL_ACTION(0, 140, true);  // no punch on Circle
+    static Natives::Vehicle rolled = 0;
+    if (veh != rolled) {
+        rolled = veh;
+        if (Rand(1, 100) <= (Tier(veh) == 0 ? 15 : Tier(veh) == 1 ? 5 : 0)) {
+            Call(0x0B74F181ADFC39BFULL, veh, 1);
+            MarkFree(veh);
+            g_stolen = veh;
+            g_wire_car = veh;
+            MenuUI::Toast("~g~It's unlocked.");
+            return;
+        }
+    }
     // Waink-style scan: type, tool, tracker and resale value.
     static constexpr const char* kInfo[] = {
-        "OLD  $4000  | Square: Slim Jim | Circle: smash",
-        "MODERN  $12000  | Square: Cloner | Circle: smash",
-        "HIGH END  $35000 TRACKER | Square: Cloner | Circle: smash" };
+        "OLD $4000 | Square: Slim Jim | Circle: smash",
+        "MODERN $12000 | Square: Key Cloner | Circle: smash",
+        "HIGH END $35000 TRACKER | Square: Cloner | Circle: smash" };
+    static Natives::Vehicle target = 0;
+    static int left = 0;  // frames left to finish the tool
     const int tier = Tier(veh);
-    const int need = tier == 0 ? 90 : 150;
-    g_pick = Pressed(203) ? g_pick + 1 : 0;
-    TheftHud(kInfo[tier], static_cast<float>(g_pick) / need);
+    if (veh != target) { target = veh; left = 0; g_pick = 0; g_ring[0] = 0.0f; }
     const bool smash = JustPressed(202);
-    if (g_pick < need && !smash) return;
+    bool done = false;
+    if (!smash) {
+        const bool have = tier == 0 ? g_slim_jim : g_cloner;
+        if (left == 0) {
+            TheftHud(kInfo[tier], 0.0f);
+            if (tier == 2) DrawAlarmIcon(0.5f, 0.77f, 0.04f);
+            else if (tier == 1) DrawKeyIcon(0.5f, 0.77f, 0.04f);
+            if (!JustPressed(203)) return;
+            if (!have) { MenuUI::Toast("Buy this tool at a Los Santos Customs fence."); return; }
+            left = tier == 0 ? 360 : 450;  // 12 s slim jim, 15 s cloner
+            g_pick = 0;
+            g_ring[0] = 0.0f;
+        }
+        if (--left == 0) { MenuUI::Toast("~r~Too slow."); return; }
+        if (tier == 0) {  // Slim Jim: two and a half turns of the left stick
+            const float x = Axis(30), y = Axis(31);
+            if (x * x + y * y > 0.5f) {
+                const float angle = __builtin_atan2f(y, x);
+                float d = __builtin_fabsf(angle - g_angle[0]);
+                if (d > 3.14159f) d = 6.2831853f - d;
+                g_angle[0] = angle;
+                if (d < 1.6f) g_ring[0] += d / 15.7f;
+            }
+            DrawRing(0.5f, g_ring[0], x, y, "L");
+            TheftHud("Slim Jim: rotate left stick", g_ring[0]);
+            done = g_ring[0] >= 1.0f;
+        } else {  // Key Cloner: keep Square held
+            g_pick = Pressed(203) ? g_pick + 1 : 0;
+            TheftHud("Cloning key: hold Square", g_pick / 180.0f);
+            DrawKeyIcon(0.5f, 0.5f, 0.07f);
+            done = g_pick >= 180;
+        }
+        if (!done) return;
+    }
     if (smash) {
         Call(0x62DFD44586348C12ULL, veh, 0);
         RaiseAlarm(veh);
-    } else if (Rand(1, 5) <= tier + 1) {
-        RaiseAlarm(veh);  // better cars trip the alarm more often
+    } else if (Rand(1, 100) <= 35) {
+        RaiseAlarm(veh);  // someone saw you
     }
     Call(0x0B74F181ADFC39BFULL, veh, 1);
     MarkFree(veh);
     g_stolen = veh;
-    g_tracker = tier == 2 ? 1800 : 0;          // about a minute of driving
-    g_wire_car = (tier == 0 || smash) ? veh : 0;  // a cloned key needs no hotwire
-    g_pick = 0;
+    g_tracker = tier == 2 ? 750 : 0;  // 25 seconds
+    g_wire_car = (tier == 0 || smash) ? veh : 0;
+    if (smash && tier > 0) MenuUI::Toast("This car won't start without a cloned key.");
+    left = g_pick = 0;
     g_ring[0] = g_ring[1] = 0.0f;
 }
 
@@ -2198,7 +2325,7 @@ int SavedList(Saved* out) {
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
         { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "speedo", &g_speedo, nullptr },
         { "speedo_fest", &g_speedo_fest, nullptr },
-        { "car_theft", &g_theft, nullptr }, { "traffic", nullptr, &g_traffic }, { "language", nullptr, &m.language }, { "keybind", nullptr, &m.keybind_index },
+        { "car_theft", &g_theft, nullptr }, { "slim_jim", &g_slim_jim, nullptr }, { "cloner", &g_cloner, nullptr }, { "traffic", nullptr, &g_traffic }, { "language", nullptr, &m.language }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
     };
     int n = 0;
@@ -2409,65 +2536,4 @@ void RenderMenu() {
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
             MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
             MenuUI::SubmenuLink("Scripts",         MenuUI::SubmenuId::Scripts,  "Drift, flames, speedometers.");
-            MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Keybinds and reset.");
-            MenuUI::EndFrame(nullptr);
-            break;
-        case MenuUI::SubmenuId::Self:             RenderSelfMenu(); break;
-        case MenuUI::SubmenuId::Weapons:          RenderWeaponsMenu(); break;
-        case MenuUI::SubmenuId::Vehicles:         RenderVehiclesMenu(); break;
-        case MenuUI::SubmenuId::VehicleSpawner:   RenderVehicleSpawner(); break;
-        case MenuUI::SubmenuId::VehicleSpawnList: RenderVehicleSpawnList(); break;
-        case MenuUI::SubmenuId::Favorites:        RenderFavorites(); break;
-        case MenuUI::SubmenuId::Teleport:         RenderTeleportMenu(); break;
-        case MenuUI::SubmenuId::Models:           RenderModelsMenu(); break;
-        case MenuUI::SubmenuId::Walk:             RenderWalkMenu(); break;
-        case MenuUI::SubmenuId::Tuning:           RenderTuningMenu(); break;
-        case MenuUI::SubmenuId::Paint:            RenderPaintMenu(); break;
-        case MenuUI::SubmenuId::Engine:           RenderEngineMenu(); break;
-        case MenuUI::SubmenuId::Scripts:          RenderScriptsMenu(); break;
-        case MenuUI::SubmenuId::Weather:          RenderWeatherMenu(); break;
-        case MenuUI::SubmenuId::World:            RenderWorldMenu(); break;
-        case MenuUI::SubmenuId::Settings:         RenderSettingsMenu(); break;
-        default: break;
-    }
-}
-
-void ResetAll() {
-    const Natives::Player player = PLAYER::PLAYER_ID();
-    const Natives::Ped ped       = PLAYER::PLAYER_PED_ID();
-
-    g_settings = Settings{};
-    g_settings.god_mode = true;
-    g_drone = false;
-    g_traffic = 0;
-    StopDrone();
-    g_pending_veh_model = 0;
-    if (ENTITY::DOES_ENTITY_EXIST(ped)) {
-        PLAYER::SET_PLAYER_INVINCIBLE(player, false);
-        ENTITY::SET_ENTITY_INVINCIBLE(ped, false);
-        PLAYER::SET_MAX_WANTED_LEVEL(5);
-        PLAYER::SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER(player, 1.0f);
-        PLAYER::SET_SWIM_MULTIPLIER_FOR_PLAYER(player, 1.0f);
-        ENTITY::SET_ENTITY_VISIBLE(ped, true, false);
-        PED::SET_PED_CAN_RAGDOLL(ped, true);
-        WEAPON::SET_PED_INFINITE_AMMO(ped, false, WEAPON::GET_SELECTED_PED_WEAPON(ped));
-        WEAPON::SET_PED_INFINITE_AMMO_CLIP(ped, false);
-        PLAYER::SET_PLAYER_WEAPON_DAMAGE_MODIFIER(player, 1.0f);
-        PLAYER::SET_PLAYER_MELEE_WEAPON_DAMAGE_MODIFIER(player, 1.0f);
-        if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
-            const Natives::Vehicle v = PED::GET_VEHICLE_PED_IS_IN(ped, false);
-            ENTITY::SET_ENTITY_INVINCIBLE(v, false);
-            VEHICLE::SET_VEHICLE_GRAVITY(v, true);
-        }
-    }
-    for (auto& e : g_hazard_entries) {
-        ApplyVehicleHazard(e.veh, false);
-        e = HazardEntry{};
-    }
-    CLOCK::PAUSE_CLOCK(false);
-    GRAPHICS::SET_ARTIFICIAL_LIGHTS_STATE(false);
-    MISC::SET_GRAVITY_LEVEL(0);
-    MISC::SET_TIME_SCALE(1.0f);
-}
-
-} // namespace Features
+      
