@@ -1075,6 +1075,7 @@ bool g_drone = false;
 int g_cam = 0;
 float g_cx, g_cy, g_cz, g_pitch, g_yaw;
 
+float Axis(int control) { return Natives::Invoker::Invoke<float>(0xF069618D9974EB9DULL, 0, control); }
 // Digital stick directions: -1, 0 or +1.
 float Dir(int minus, int plus) { return (Pressed(plus) ? 1.0f : 0.0f) - (Pressed(minus) ? 1.0f : 0.0f); }
 
@@ -2526,6 +2527,27 @@ void Tick() {
     }
 }
 
+void ResetAll() {
+    const Natives::Player player = PLAYER::PLAYER_ID();
+    const Natives::Ped ped       = PLAYER::PLAYER_PED_ID();
+    g_settings = Settings{};
+    g_drone = false;
+    StopDrone();
+
+    PLAYER::SET_PLAYER_INVINCIBLE(player, false);
+    ENTITY::SET_ENTITY_INVINCIBLE(ped, false);
+    ENTITY::SET_ENTITY_VISIBLE(ped, true, false);
+    PED::SET_PED_CAN_RAGDOLL(ped, true);
+    PLAYER::SET_MAX_WANTED_LEVEL(5);
+    PLAYER::SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER(player, 1.0f);
+    PLAYER::SET_SWIM_MULTIPLIER_FOR_PLAYER(player, 1.0f);
+    PLAYER::SET_PLAYER_WEAPON_DAMAGE_MODIFIER(player, 1.0f);
+    PLAYER::SET_PLAYER_MELEE_WEAPON_DAMAGE_MODIFIER(player, 1.0f);
+    GRAPHICS::SET_ARTIFICIAL_LIGHTS_STATE(false);
+    MISC::SET_GRAVITY_LEVEL(0);
+    MISC::SET_TIME_SCALE(1.0f);
+}
+
 void RenderMenu() {
     switch (MenuUI::GetState().current_menu) {
         case MenuUI::SubmenuId::Main:
@@ -2535,4 +2557,30 @@ void RenderMenu() {
             MenuUI::SubmenuLink("Vehicles",        MenuUI::SubmenuId::Vehicles, "Spawner, upgrades, boost, rainbow.");
             MenuUI::SubmenuLink("Favorite",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
-            MenuUI::SubmenuLink("World & Time",   
+            MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
+            MenuUI::SubmenuLink("Scripts",         MenuUI::SubmenuId::Scripts,  "Drift, flames, speedometers.");
+            MenuUI::SubmenuLink("Settings",        MenuUI::SubmenuId::Settings, "Keybind, language, save.");
+            MenuUI::EndFrame(nullptr);
+            break;
+
+        case MenuUI::SubmenuId::Self: RenderSelfMenu(); break;
+        case MenuUI::SubmenuId::Weapons: RenderWeaponsMenu(); break;
+        case MenuUI::SubmenuId::Vehicles: RenderVehiclesMenu(); break;
+        case MenuUI::SubmenuId::VehicleSpawner: RenderVehicleSpawner(); break;
+        case MenuUI::SubmenuId::VehicleSpawnList: RenderVehicleSpawnList(); break;
+        case MenuUI::SubmenuId::Teleport: RenderTeleportMenu(); break;
+        case MenuUI::SubmenuId::World: RenderWorldMenu(); break;
+        case MenuUI::SubmenuId::Settings: RenderSettingsMenu(); break;
+        case MenuUI::SubmenuId::Favorites: RenderFavorites(); break;
+        case MenuUI::SubmenuId::Weather: RenderWeatherMenu(); break;
+        case MenuUI::SubmenuId::Models: RenderModelsMenu(); break;
+        case MenuUI::SubmenuId::Walk: RenderWalkMenu(); break;
+        case MenuUI::SubmenuId::Tuning: RenderTuningMenu(); break;
+        case MenuUI::SubmenuId::Paint: RenderPaintMenu(); break;
+        case MenuUI::SubmenuId::Engine: RenderEngineMenu(); break;
+        case MenuUI::SubmenuId::Scripts: RenderScriptsMenu(); break;
+        default: break;
+    }
+}
+
+} // namespace Features
