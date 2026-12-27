@@ -1075,7 +1075,8 @@ bool g_drone = false;
 int g_cam = 0;
 float g_cx, g_cy, g_cz, g_pitch, g_yaw;
 
-float Axis(int control) { return Natives::Invoker::Invoke<float>(0xF069618D9974EB9DULL, 0, control); }
+// Digital stick directions: -1, 0 or +1.
+float Dir(int minus, int plus) { return (Pressed(plus) ? 1.0f : 0.0f) - (Pressed(minus) ? 1.0f : 0.0f); }
 
 void UpdateModelAndWalk() {
     if (g_pending_model) {
@@ -1121,23 +1122,23 @@ void UpdateDrone() {
     if (!g_cam) {
         const Natives::Vector3 c = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xCF141FCD0940B0A3ULL).ToVec3();
         const Natives::Vector3 r = Natives::Invoker::Invoke<Natives::PaddedVector3>(0xD84A545408A3099AULL, 2).ToVec3();
-        g_cx = c.x; g_cy = c.y; g_cz = c.z; g_pitch = r.x; g_yaw = r.z;
+        g_cx = c.x; g_cy = c.y; g_cz = c.z + 3.0f; g_pitch = r.x; g_yaw = r.z;
         g_cam = Natives::Invoker::Invoke<int>(0x69D23632E4288DBDULL, "DEFAULT_SCRIPTED_CAMERA", true);
-        Call(0x4CBC5D1BC117616BULL, g_cam, true);
-        Call(0xE37AF9002E782BA0ULL, true, false, 0, true, false, 0);
+        MenuUI::Toast(Natives::Invoker::Invoke<bool>(0x78411E34CF90EA8CULL, g_cam)
+            ? "~g~Drone camera created." : "~r~Drone: camera not created.");
     }
     Call(0x4CBC5D1BC117616BULL, g_cam, true);
     Call(0xE37AF9002E782BA0ULL, true, false, 0, true, false, 0);
     Call(0xD4510218399ED105ULL, 0);
     if (MenuUI::GetState().current_menu == MenuUI::SubmenuId::Closed) {
-        if (JustPressed(202)) { g_drone = false; StopDrone(); return; }  // Circle
-        g_yaw -= Axis(1) * 3.0f;
-        g_pitch -= Axis(2) * 3.0f;
+        if (JustPressed(202)) { g_drone = false; StopDrone(); MenuUI::Toast("~y~Drone off."); return; }  // Circle
+        g_yaw -= Dir(5, 6) * 2.0f;    // right stick left/right
+        g_pitch -= Dir(3, 4) * 1.5f;  // right stick up/down
         if (g_pitch > 89.0f) g_pitch = 89.0f;
         if (g_pitch < -89.0f) g_pitch = -89.0f;
         const float speed = Pressed(208) ? 2.0f : 0.4f;
         const float yaw = g_yaw * 0.0174533f, pitch = g_pitch * 0.0174533f;
-        const float move = -Axis(31) * speed, side = Axis(30) * speed;
+        const float move = Dir(33, 32) * speed, side = Dir(34, 35) * speed;
         g_cx += -__builtin_sinf(yaw) * __builtin_cosf(pitch) * move + __builtin_cosf(yaw) * side;
         g_cy += __builtin_cosf(yaw) * __builtin_cosf(pitch) * move + __builtin_sinf(yaw) * side;
         g_cz += __builtin_sinf(pitch) * move + (Pressed(206) ? speed : 0.0f) - (Pressed(205) ? speed : 0.0f);
@@ -2534,6 +2535,4 @@ void RenderMenu() {
             MenuUI::SubmenuLink("Vehicles",        MenuUI::SubmenuId::Vehicles, "Spawner, upgrades, boost, rainbow.");
             MenuUI::SubmenuLink("Favorite",        MenuUI::SubmenuId::Favorites, "Your saved vehicles.");
             MenuUI::SubmenuLink("Teleport",        MenuUI::SubmenuId::Teleport, "Waypoint and preset locations.");
-            MenuUI::SubmenuLink("World & Time",    MenuUI::SubmenuId::World,    "Weather, time, gravity, blackout.");
-            MenuUI::SubmenuLink("Scripts",         MenuUI::SubmenuId::Scripts,  "Drift, flames, speedometers.");
-      
+            MenuUI::SubmenuLink("World & Time",   
