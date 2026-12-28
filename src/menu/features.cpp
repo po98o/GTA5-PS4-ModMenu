@@ -1771,20 +1771,10 @@ bool g_superman = false;  // super punch
 bool g_help = true;       // show the instructions box (Settings)
 bool g_cam_lock = false;  // R1 keeps the camera from turning with the car
 
-void UpdateCameraLock(Natives::Vehicle veh) {
-    static bool locked = false;
-    static float yaw = 0.0f;  // world direction the camera keeps
-    if (!g_cam_lock || !Pressed(206 /* R1 */)) { locked = false; return; }
-    const float car = ENTITY::GET_ENTITY_HEADING(veh);
-    if (!locked) {
-        yaw = Natives::Invoker::Invoke<Natives::Vector3>(0xD84A545408A3099AULL, 2).z;  // GET_GAMEPLAY_CAM_ROT
-        locked = true;
-    }
-    yaw -= Axis(1) * 3.0f;  // the right stick still turns it
-    float rel = yaw - car;
-    while (rel > 180.0f) rel -= 360.0f;
-    while (rel < -180.0f) rel += 360.0f;
-    Call(0x64BB72494B9DF6DCULL, rel);  // SET_GAMEPLAY_CAM_RELATIVE_HEADING
+void UpdateCameraLock(Natives::Vehicle) {
+    if (!g_cam_lock || !Pressed(206 /* R1 */)) return;
+    // The camera ignores how the car turns; the right stick still moves it freely.
+    Call(0x29F41DB9F1B4728AULL);  // SET_FOLLOW_CAM_IGNORE_ATTACH_PARENT_MOVEMENT_THIS_UPDATE
 }
 
 // Hold L2 + R2 while stopped, then let go of L2.
@@ -2165,7 +2155,7 @@ void RenderScriptsMenu() {
     if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Launch Control", g_launch, "Stopped: hold L2+R2, then release L2.");
-    MenuUI::Toggle("Camera Lock (R1)", g_cam_lock, "Hold R1: the camera stops following the car.");
+    MenuUI::Toggle("Camera Lock (R1)", g_cam_lock, "Hold R1: the camera stops chasing the car.");
     MenuUI::Toggle("Superman", g_superman, "On foot, press Circle to throw things.");
     MenuUI::EndFrame(nullptr);
 }
@@ -2215,6 +2205,33 @@ void RenderVehiclesMenu() {
             for (int d = part.first; d <= part.last; ++d) {
                 if (open) Call(0x6515021478088FBCULL, car, d, false);          // SET_VEHICLE_DOOR_SHUT
                 else Call(0xBFE60A5CC0C835D8ULL, car, d, false, false);        // SET_VEHICLE_DOOR_OPEN
+            }
+        }
+    }
+    {
+        const bool front = MenuUI::Option("Remove Front Bumper", "Needs the mksr carcols files.");
+        const bool rear = MenuUI::Option("Remove Rear Bumper", "Needs the mksr carcols files.");
+        const bool both = MenuUI::Option("Remove Bumpers", "Needs the mksr carcols files.");
+        const bool restore = MenuUI::Option("Stock Bumpers", "Puts the original bumpers back.");
+        if (front || rear || both || restore) {
+            if (!PED::IS_PED_IN_ANY_VEHICLE(ped, false)) {
+                MenuUI::Toast("~y~Get in a car first.");
+            } else {
+                const Natives::Vehicle car = PED::GET_VEHICLE_PED_IS_IN(ped, false);
+                VEHICLE::SET_VEHICLE_MOD_KIT(car, 0);
+                bool done = false;
+                for (int type = 1; type <= 2; ++type) {  // 1 front, 2 rear
+                    if (restore) {
+                        Call(0xC87E4FAD00AEDD4BULL, car, type);  // REMOVE_VEHICLE_MOD
+                        done = true;
+                        continue;
+                    }
+                    if ((type == 1 && !front && !both) || (type == 2 && !rear && !both)) continue;
+                    // The no-bumper part is added last to each list.
+                    const int count = VEHICLE::GET_NUM_VEHICLE_MODS(car, type);
+                    if (count > 0) { VEHICLE::SET_VEHICLE_MOD(car, type, count - 1, false); done = true; }
+                }
+                MenuUI::Toast(done ? "~g~Done." : "~y~No bumper parts for this car.");
             }
         }
     }
@@ -2643,7 +2660,7 @@ struct Help { const bool* on; const char* title; const char* lines[3]; };
 
 void UpdateHelp() {
     static const Help kHelp[] = {
-    { &g_cam_lock, "ﺍﺮﻴﻣﺎﻜﻟﺍ ﺖﻴﺒﺜﺗ", { "R1 ﻰﻠﻋ ﺖﺒﺛ ﻂﺤﻔﺗ ﺖﻧﺃﻭ", "ﺓﺭﺎﻴﺴﻟﺍ ﻊﻣ ﻒﻠﺗ ﺎﻣ ﺍﺮﻴﻣﺎﻜﻟﺍ", nullptr } },
+    { &g_cam_lock, "ﺍﺮﻴﻣﺎﻜﻟﺍ ﺖﻴﺒﺜﺗ", { "R1 ﻰﻠﻋ ﺖﺒﺛ ﻂﺤﻔﺗ ﺖﻧﺃﻭ", "ﺓﺭﺎﻴﺴﻟﺍ ﻖﺤﻠﺗ ﺎﻣ ﺍﺮﻴﻣﺎﻜﻟﺍ", nullptr } },
     { &g_launch, "ﻢﻜﺤﺘﻟﺍ ﻕﻼﻃﺇ", { "R2 ﻭ L2 ﻰﻠﻋ ﺖﺒﺛ ﻒﻗﺍﻭ ﺖﻧﺃﻭ", "L2 ﻚﻓ ﺔﻟﺎﺳﺮﻟﺍ ﻊﻠﻄﺗ ﺎﻤﻟ", "ﻁﻮﻐﻀﻣ R2 ﻞﺧ" } },
     { &g_superman, "ﻥﺎﻣﺮﺑﻮﺳ", { "ﺓﺮﺋﺍﺩ ﻂﻐﺿﺍ ﻚﻠﺟﺭ ﻰﻠﻋ ﻲﺸﻤﺗ ﺖﻧﺃﻭ", "ﻚﻣﺍﺪﻗ ﻲﻠﻟﺍ ﺕﺍﺭﺎﻴﺴﻟﺍﻭ ﺱﺎﻨﻟﺍ ﺮﻴﻄﻳ", nullptr } },
     { &g_settings.vehicle_gun, "ﺕﺍﺭﺎﻴﺴﻟﺍ ﺵﺎﺷﺭ", { "ﻡﺭﺍﻭ ﺡﻼﺳ ﺬﺧ", "ﺓﺭﺎﻴﺳ ﻊﻠﻄﺗ ﺔﻴﻣﺭ ﻞﻛ ﻊﻣ", nullptr } },
