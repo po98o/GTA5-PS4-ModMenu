@@ -1767,49 +1767,14 @@ void UpdateHazard(Natives::Vehicle veh) {
 
 bool g_launch = false;    // launch control
 bool g_superman = false;  // super punch
-int g_grip = 0;           // 0 stock, 1 drift tyres, 2 slippery
-int g_handling = 0;       // last handling file copied (1-5)
 
-// Live grip change: no restart needed.
-void UpdateGrip(Natives::Vehicle veh) {
-    static Natives::Vehicle last = 0;
-    static int applied = 0;
-    if (g_grip == 0 && applied == 0) return;
-    if (last && last != veh && ENTITY::DOES_ENTITY_EXIST(last)) {
-        Call(0x519F76A38952BBD0ULL, last, false);
-        Call(0xF8EC8E90E8D24CA7ULL, last, false);
-    }
-    Call(0x519F76A38952BBD0ULL, veh, g_grip == 1);  // SET_DRIFT_TYRES
-    Call(0xF8EC8E90E8D24CA7ULL, veh, g_grip == 2);  // SET_VEHICLE_REDUCE_GRIP
-    last = veh;
-    applied = g_grip;
-}
-
-// Switches the current car between the setups merged into handling.meta (stock, MK1, MK2, MK3).
-void NextSetup(Natives::Vehicle veh) {
-    static constexpr const char* kCars[] = { "banshee", "buffalo", "sultan", "futo", "infernus", "dominator", "elegy2", "ninef", "rapidgt", "penumbra", "fugitive", "gauntlet", "adder" };
-    const Natives::Hash model = Natives::Invoker::Invoke<Natives::Hash>(0x4B423FAA24E8ABF0ULL, veh);
-    for (const char* car : kCars) {
-        if (Natives::Joaat(car) != model) continue;
-        g_handling = (g_handling + 1) % 4;
-        char name[32];
-        if (g_handling) std::snprintf(name, sizeof(name), "mk%d_%s", g_handling, car);
-        else std::snprintf(name, sizeof(name), "%s", car);
-        Call(0x753758951C769A4AULL, veh, Natives::Joaat(name));  // SET_VEHICLE_HANDLING_OVERRIDE
-        static char msg[32];
-        std::snprintf(msg, sizeof(msg), "~g~Setup %d", g_handling);
-        MenuUI::Toast(msg);
-        return;
-    }
-    MenuUI::Toast("~y~No setups for this car.");
-}
-
-bool g_cam_lock = false;  // L1 keeps the camera from turning with the car
+bool g_help = true;       // show the instructions box (Settings)
+bool g_cam_lock = false;  // R1 keeps the camera from turning with the car
 
 void UpdateCameraLock(Natives::Vehicle veh) {
     static bool locked = false;
     static float yaw = 0.0f;  // world direction the camera keeps
-    if (!g_cam_lock || !Pressed(205 /* L1, same as drift */)) { locked = false; return; }
+    if (!g_cam_lock || !Pressed(206 /* R1 */)) { locked = false; return; }
     const float car = ENTITY::GET_ENTITY_HEADING(veh);
     if (!locked) {
         yaw = Natives::Invoker::Invoke<Natives::Vector3>(0xD84A545408A3099AULL, 2).z;  // GET_GAMEPLAY_CAM_ROT
@@ -1882,7 +1847,6 @@ void ApplyScripts(Natives::Ped ped) {
     const Natives::Vehicle veh = PED::GET_VEHICLE_PED_IS_IN(ped, false);
     UpdateHazard(veh);
     UpdateLaunch(veh);
-    UpdateGrip(veh);
     UpdateCameraLock(veh);
     if (g_speedo) DrawSpeedometer(veh);
     if (g_speedo_fest) DrawFestSpeedometer(veh);
@@ -1897,7 +1861,7 @@ void ApplyScripts(Natives::Ped ped) {
         }
     }
     const bool drifting = g_drift && Pressed(205);
-    Call(0xF8EC8E90E8D24CA7ULL, veh, drifting || g_grip == 2);  // SET_VEHICLE_REDUCE_GRIP
+    Call(0xF8EC8E90E8D24CA7ULL, veh, drifting);  // SET_VEHICLE_REDUCE_GRIP
     if (drifting && PAD::IS_CONTROL_PRESSED(0, 71)) {
         const float v = ENTITY::GET_ENTITY_SPEED(veh);
         if (v > 5.0f && v < 40.0f) {  // gentle push so speed does not die
@@ -2201,7 +2165,7 @@ void RenderScriptsMenu() {
     if (MenuUI::Toggle("MotorFest Speedo", g_speedo_fest, "Racing style HUD.") && g_speedo_fest) g_speedo = false;
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Launch Control", g_launch, "Stopped: hold L2+R2, then release L2.");
-    MenuUI::Toggle("Camera Lock (L1)", g_cam_lock, "Hold L1: the camera stops following the car.");
+    MenuUI::Toggle("Camera Lock (R1)", g_cam_lock, "Hold R1: the camera stops following the car.");
     MenuUI::Toggle("Superman", g_superman, "On foot, press Circle to throw things.");
     MenuUI::EndFrame(nullptr);
 }
@@ -2252,16 +2216,6 @@ void RenderVehiclesMenu() {
                 if (open) Call(0x6515021478088FBCULL, car, d, false);          // SET_VEHICLE_DOOR_SHUT
                 else Call(0xBFE60A5CC0C835D8ULL, car, d, false, false);        // SET_VEHICLE_DOOR_OPEN
             }
-        }
-    }
-    {
-        static constexpr const char* kGrips[] = { "Grip < Stock >", "Grip < Drift >", "Grip < Slippery >" };
-        if (MenuUI::Option(kGrips[g_grip], "Press X. Works right away.")) g_grip = (g_grip + 1) % 3;
-        static char label[32];
-        std::snprintf(label, sizeof(label), "Car Setup < %d >", g_handling);
-        if (MenuUI::Option(label, "Press X to switch setups. 0 is stock.")) {
-            if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) NextSetup(PED::GET_VEHICLE_PED_IS_IN(ped, false));
-            else MenuUI::Toast("~y~Get in a car first.");
         }
     }
     MenuUI::Toggle("Cruise Control", g_cruise, "X locks your speed, X again releases it.");
@@ -2524,7 +2478,7 @@ int SavedList(Saved* out) {
         F(freeze_time), F(blackout),
 #undef F
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
-        { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "launch", &g_launch, nullptr }, { "superman", &g_superman, nullptr }, { "cam_lock", &g_cam_lock, nullptr }, { "speedo", &g_speedo, nullptr },
+        { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "launch", &g_launch, nullptr }, { "superman", &g_superman, nullptr }, { "help", &g_help, nullptr }, { "cam_lock", &g_cam_lock, nullptr }, { "speedo", &g_speedo, nullptr },
         { "speedo_fest", &g_speedo_fest, nullptr },
         { "car_theft", &g_theft, nullptr }, { "slim_jim", &g_slim_jim, nullptr }, { "cloner", &g_cloner, nullptr }, { "traffic", nullptr, &g_traffic }, { "language", nullptr, &m.language }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
@@ -2689,7 +2643,7 @@ struct Help { const bool* on; const char* title; const char* lines[3]; };
 
 void UpdateHelp() {
     static const Help kHelp[] = {
-    { &g_cam_lock, "ﺍﺮﻴﻣﺎﻜﻟﺍ ﺖﻴﺒﺜﺗ", { "L1 ﻰﻠﻋ ﺖﺒﺛ ﻂﺤﻔﺗ ﺖﻧﺃﻭ", "ﺓﺭﺎﻴﺴﻟﺍ ﻊﻣ ﻒﻠﺗ ﺎﻣ ﺍﺮﻴﻣﺎﻜﻟﺍ", nullptr } },
+    { &g_cam_lock, "ﺍﺮﻴﻣﺎﻜﻟﺍ ﺖﻴﺒﺜﺗ", { "R1 ﻰﻠﻋ ﺖﺒﺛ ﻂﺤﻔﺗ ﺖﻧﺃﻭ", "ﺓﺭﺎﻴﺴﻟﺍ ﻊﻣ ﻒﻠﺗ ﺎﻣ ﺍﺮﻴﻣﺎﻜﻟﺍ", nullptr } },
     { &g_launch, "ﻢﻜﺤﺘﻟﺍ ﻕﻼﻃﺇ", { "R2 ﻭ L2 ﻰﻠﻋ ﺖﺒﺛ ﻒﻗﺍﻭ ﺖﻧﺃﻭ", "L2 ﻚﻓ ﺔﻟﺎﺳﺮﻟﺍ ﻊﻠﻄﺗ ﺎﻤﻟ", "ﻁﻮﻐﻀﻣ R2 ﻞﺧ" } },
     { &g_superman, "ﻥﺎﻣﺮﺑﻮﺳ", { "ﺓﺮﺋﺍﺩ ﻂﻐﺿﺍ ﻚﻠﺟﺭ ﻰﻠﻋ ﻲﺸﻤﺗ ﺖﻧﺃﻭ", "ﻚﻣﺍﺪﻗ ﻲﻠﻟﺍ ﺕﺍﺭﺎﻴﺴﻟﺍﻭ ﺱﺎﻨﻟﺍ ﺮﻴﻄﻳ", nullptr } },
     { &g_settings.vehicle_gun, "ﺕﺍﺭﺎﻴﺴﻟﺍ ﺵﺎﺷﺭ", { "ﻡﺭﺍﻭ ﺡﻼﺳ ﺬﺧ", "ﺓﺭﺎﻴﺳ ﻊﻠﻄﺗ ﺔﻴﻣﺭ ﻞﻛ ﻊﻣ", nullptr } },
@@ -2712,18 +2666,20 @@ void UpdateHelp() {
     const int frame = MISC::GET_FRAME_COUNT();
     for (int i = 0; i < kCount; ++i) {
         const bool on = *kHelp[i].on;
-        if (ready && on && !was[i]) { shown = &kHelp[i]; until = frame + 450; }
+        if (ready && on && !was[i]) { shown = &kHelp[i]; until = frame + 180; }
         if (shown == &kHelp[i] && !on) shown = nullptr;
         was[i] = on;
     }
     ready = true;
-    if (!shown || frame >= until) return;
-    GRAPHICS::DRAW_RECT(0.5f, 0.245f, 0.36f, 0.17f, 10, 10, 20, 220);
-    MenuUI::DrawText(shown->title, 0.5f, 0.170f, 0.45f, {170, 150, 255, 255}, 0, true, false);
-    for (int i = 0; i < 3; ++i) {
-        if (shown->lines[i]) {
-            MenuUI::DrawText(shown->lines[i], 0.5f, 0.210f + 0.035f * i, 0.34f, {240, 240, 240, 255}, 0, true, false);
-        }
+    if (!g_help || !shown || frame >= until) return;
+    // Small box at the very top of the screen, sized to the number of lines.
+    int count = 0;
+    while (count < 3 && shown->lines[count]) ++count;
+    const float height = 0.030f + 0.022f * count;
+    GRAPHICS::DRAW_RECT(0.5f, 0.012f + height * 0.5f, 0.24f, height, 10, 10, 20, 170);
+    MenuUI::DrawText(shown->title, 0.5f, 0.014f, 0.28f, {170, 150, 255, 255}, 0, true, false);
+    for (int i = 0; i < count; ++i) {
+        MenuUI::DrawText(shown->lines[i], 0.5f, 0.040f + 0.022f * i, 0.23f, {235, 235, 235, 255}, 0, true, false);
     }
 }
 
@@ -2740,6 +2696,7 @@ void BlockCinematicCamera() {
 
 void RenderSettingsMenu() {
     MenuUI::BeginFrame("mksr", "SETTINGS");
+    MenuUI::Toggle("Help Messages", g_help, "Small instructions when you turn a script on.");
     auto& st = MenuUI::GetState();
 
     static constexpr const char* kKeybinds[] = { "L1 + Right", "Right + Square", "R1 + Square" };
@@ -2824,8 +2781,8 @@ void ResetAll() {
     g_settings = Settings{};
     g_cruise = false;
     g_launch = false;
-    g_grip = 0;
     g_cam_lock = false;
+    g_help = true;
     g_superman = false;
     g_settings.god_mode = true;
     g_drone = false;
