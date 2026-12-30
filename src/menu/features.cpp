@@ -2830,6 +2830,7 @@ constexpr const char* kVersionUrl = "https://raw.githubusercontent.com/po98o/GTA
 
 int g_update_state = 0;  // 0 idle, 1 running, 2 done (message waiting)
 char g_update_msg[96];
+volatile int g_update_step = 0;  // where the check is now
 
 int LoadSystemModule(const char* file) {
     char path[128];
@@ -2846,7 +2847,7 @@ bool Sym(int module, const char* name, T& fn) {
 }
 
 // Returns the number of bytes read, or a negative value with the failing step in `step`.
-int FetchText(const char* url, char* out, int size, int& step, int& code) {
+int FetchText(const char* url, char* out, int size, volatile int& step, int& code) {
     const int net = LoadSystemModule("libSceNet.sprx");
     const int ssl = LoadSystemModule("libSceSsl.sprx");
     const int http = LoadSystemModule("libSceHttp.sprx");
@@ -2935,12 +2936,12 @@ int VersionNumber(const char* text) {
 // Runs on its own thread so a slow network never freezes the game.
 void* UpdateThread(void*) {
     static char body[64];
-    int step = 0, code = 0;
-    const int got = FetchText(kVersionUrl, body, sizeof(body), step, code);
+    int code = 0;
+    const int got = FetchText(kVersionUrl, body, sizeof(body), g_update_step, code);
     const int latest = got > 0 ? VersionNumber(body) : -1;
     if (latest < 0) {
         std::snprintf(g_update_msg, sizeof(g_update_msg), "~y~Update check failed: %d / %08X",
-                      step, static_cast<unsigned>(code));
+                      g_update_step, static_cast<unsigned>(code));
     } else if (latest > VersionNumber(kVersion)) {
         std::snprintf(g_update_msg, sizeof(g_update_msg), "~g~New update %d.%02d is available.",
                       latest / 100, latest % 100);
@@ -2952,15 +2953,30 @@ void* UpdateThread(void*) {
 }
 
 void StartUpdateCheck() {
-    if (__atomic_load_n(&g_update_state, __ATOMIC_ACQUIRE) == 1) return;
+    static char note[48];
+    if (__atomic_load_n(&g_update_state, __ATOMIC_ACQUIRE) == 1) {
+        std::snprintf(note, sizeof(note), "~y~Still checking, step %d.", g_update_step);
+        MenuUI::Toast(note);
+        return;
+    }
     g_update_state = 1;
+    g_update_step = 0;
     static void* thread = nullptr;
-    if (MksrThreadCreate(&thread, nullptr, UpdateThread, nullptr, "mksr_update") != 0) g_update_state = 0;
+    const int result = MksrThreadCreate(&thread, nullptr, UpdateThread, nullptr, "mksr_update");
+    if (result != 0) {
+        g_update_state = 0;
+        std::snprintf(note, sizeof(note), "~r~Update thread failed %08X", static_cast<unsigned>(result));
+        MenuUI::Toast(note);
+    } else {
+        MenuUI::Toast("~b~Checking for update...");
+    }
 }
 
 void UpdateUpdater() {
     static bool first = true;
-    if (first) { first = false; StartUpdateCheck(); }
+    static int wait = 0;
+    if (first) { first = false; wait = 900; }  // about 30 s, so the message is seen in game
+    if (wait > 0 && --wait == 0) StartUpdateCheck();
     if (__atomic_load_n(&g_update_state, __ATOMIC_ACQUIRE) != 2) return;
     g_update_state = 0;
     MenuUI::Toast(g_update_msg);
