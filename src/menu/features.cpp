@@ -1374,7 +1374,9 @@ void UpdateFly(Natives::Ped ped) {
         if (!g_flying && g_fly_ent) SetCollision(g_fly_ent, true);
         g_fly_ent = 0;
     }
-    if (!g_flying) return;
+    static bool aiming = false;  // false until the starting direction is captured
+    static float aim_pitch = 0.0f, aim_yaw = 0.0f;
+    if (!g_flying) { aiming = false; return; }
 
     const Natives::Entity ent = PED::IS_PED_IN_ANY_VEHICLE(ped, false)
         ? PED::GET_VEHICLE_PED_IS_IN(ped, false) : ped;
@@ -1384,10 +1386,20 @@ void UpdateFly(Natives::Ped ped) {
     }
     SetCollision(ent, false);
 
-    const Natives::Vector3 rot =
-        Natives::Invoker::Invoke<Natives::PaddedVector3>(0xD84A545408A3099AULL, 2).ToVec3();
-    const float pitch = rot.x * 0.0174533f;
-    const float yaw = rot.z * 0.0174533f;
+    // We keep the aim ourselves, so the game cannot pull the camera down.
+    if (!aiming) {
+        const Natives::Vector3 rot =
+            Natives::Invoker::Invoke<Natives::PaddedVector3>(0xD84A545408A3099AULL, 2).ToVec3();
+        aim_pitch = rot.x;
+        aim_yaw = rot.z;
+        aiming = true;
+    }
+    aim_yaw -= Axis(1) * 3.0f;    // right stick
+    aim_pitch -= Axis(2) * 2.0f;
+    if (aim_pitch > 70.0f) aim_pitch = 70.0f;
+    if (aim_pitch < -70.0f) aim_pitch = -70.0f;
+    const float pitch = aim_pitch * 0.0174533f;
+    const float yaw = aim_yaw * 0.0174533f;
     const float fx = -__builtin_sinf(yaw) * __builtin_cosf(pitch);
     const float fy = __builtin_cosf(yaw) * __builtin_cosf(pitch);
     const float fz = __builtin_sinf(pitch);
@@ -1401,7 +1413,9 @@ void UpdateFly(Natives::Ped ped) {
     p.z += fz * move;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ent, p.x, p.y, p.z, true, true, true);
     Call(0x1AB7223AC0702871ULL, ent, 0.0f, 0.0f, 0.0f);          // no velocity
-    Call(0xCF39804E8C88080EULL, ent, 0.0f, 0.0f, rot.z, 2, true);  // face camera
+    Call(0xCF39804E8C88080EULL, ent, 0.0f, 0.0f, aim_yaw, 2, true);  // face the aim
+    Call(0x64BB72494B9DF6DCULL, 0.0f);             // SET_GAMEPLAY_CAM_RELATIVE_HEADING
+    Call(0xD815D4BD1AE9E85AULL, aim_pitch, 1.0f);  // SET_GAMEPLAY_CAM_RELATIVE_PITCH
 }
 
 bool g_speedo = false;
