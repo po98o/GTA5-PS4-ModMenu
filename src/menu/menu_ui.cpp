@@ -364,6 +364,8 @@ constexpr Word kArabic[] = {
     { "Right: low/high beam. Hold Right: off.", "ﺀﺎﻔﻃﺈﻠﻟ ﻖﻠﻋ ،ﻲﻟﺎﻋ ﻭﺃ ﻂﺳﻭ :ﻦﻴﻤﻳ" },
     { "Spawn by Name", "ﺓﺭﺎﻴﺴﻟﺍ ﻢﺳﺍ ﺐﺘﻛﺍ" },
     { "Type the car name, for example: adder", "adder ﻞﺜﻣ ﻱﺰﻴﻠﺠﻧﺈﻟﺎﺑ ﻢﺳﻻﺍ ﺐﺘﻛﺍ" },
+    { "Check for Update", "ﺚﻳﺪﺤﺘﻟﺍ ﻦﻣ ﻖﻘﺤﺗ" },
+    { "Needs an internet connection.", "ﺖﻧﺮﺘﻧﺈﻟﺎﺑ ﻝﺎﺼﺗﺍ ﺝﺎﺘﺤﻳ" },
     { "Clean World", "ﻢﻟﺎﻌﻟﺍ ﻒﻴﻈﻨﺗ" },
     { "Delete Vehicle", "ﺓﺭﺎﻴﺴﻟﺍ ﻑﺬﺣ" },
     { "Rainbow Paint", "ﺓﺮﻴﻐﺘﻣ ﻥﺍﻮﻟﺃ" },

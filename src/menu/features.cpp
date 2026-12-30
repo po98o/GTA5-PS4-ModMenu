@@ -9,6 +9,16 @@
 
 extern void RequestMenuUnhook();
 
+// libkernel calls used by the update check (asm names avoid clashing with SDK headers).
+extern "C" {
+int MksrLoadModule(const char* path, size_t args, const void* argp, uint32_t flags, const void* opt, int* result)
+    __asm__("sceKernelLoadStartModule");
+int MksrDlsym(int handle, const char* symbol, void** address) __asm__("sceKernelDlsym");
+const char* MksrSandboxWord() __asm__("sceKernelGetFsSandboxRandomWord");
+int MksrThreadCreate(void** thread, const void* attr, void* (*entry)(void*), void* arg, const char* name)
+    __asm__("scePthreadCreate");
+}
+
 namespace Features {
 
 namespace {
@@ -2814,6 +2824,148 @@ void UpdateHelp() {
     }
 }
 
+// ---- Update check: compares this build with version.txt on GitHub. Downloads nothing else. ----
+constexpr const char* kVersion = "1.00";  // change this (and version.txt) for every release
+constexpr const char* kVersionUrl = "https://raw.githubusercontent.com/po98o/GTA5-PS4-ModMenu/main/version.txt";
+
+int g_update_state = 0;  // 0 idle, 1 running, 2 done (message waiting)
+char g_update_msg[96];
+
+int LoadSystemModule(const char* file) {
+    char path[128];
+    std::snprintf(path, sizeof(path), "/%s/common/lib/%s", MksrSandboxWord(), file);
+    return MksrLoadModule(path, 0, nullptr, 0, nullptr, nullptr);
+}
+
+template <typename T>
+bool Sym(int module, const char* name, T& fn) {
+    void* address = nullptr;
+    if (MksrDlsym(module, name, &address) != 0 || !address) return false;
+    fn = reinterpret_cast<T>(address);
+    return true;
+}
+
+// Returns the number of bytes read, or a negative value with the failing step in `step`.
+int FetchText(const char* url, char* out, int size, int& step, int& code) {
+    const int net = LoadSystemModule("libSceNet.sprx");
+    const int ssl = LoadSystemModule("libSceSsl.sprx");
+    const int http = LoadSystemModule("libSceHttp.sprx");
+    step = 1; code = net < 0 ? net : ssl < 0 ? ssl : http;
+    if (net < 0 || ssl < 0 || http < 0) return -1;
+
+    int (*netPoolCreate)(const char*, int, int);
+    int (*netPoolDestroy)(int);
+    int (*sslInit)(size_t);
+    int (*sslTerm)(int);
+    int (*httpInit)(int, int, size_t);
+    int (*httpTerm)(int);
+    int (*createTemplate)(int, const char*, int, int);
+    int (*createConnection)(int, const char*, bool);
+    int (*createRequest)(int, int, const char*, uint64_t);
+    int (*sendRequest)(int, const void*, size_t);
+    int (*getStatus)(int, int*);
+    int (*readData)(int, void*, size_t);
+    int (*deleteRequest)(int);
+    int (*deleteConnection)(int);
+    int (*deleteTemplate)(int);
+    int (*resolveTimeout)(int, uint32_t);
+    int (*connectTimeout)(int, uint32_t);
+    int (*receiveTimeout)(int, uint32_t);
+    step = 2; code = 0;
+    if (!Sym(net, "sceNetPoolCreate", netPoolCreate) || !Sym(net, "sceNetPoolDestroy", netPoolDestroy) ||
+        !Sym(ssl, "sceSslInit", sslInit) || !Sym(ssl, "sceSslTerm", sslTerm) ||
+        !Sym(http, "sceHttpInit", httpInit) || !Sym(http, "sceHttpTerm", httpTerm) ||
+        !Sym(http, "sceHttpCreateTemplate", createTemplate) ||
+        !Sym(http, "sceHttpCreateConnectionWithURL", createConnection) ||
+        !Sym(http, "sceHttpCreateRequestWithURL", createRequest) ||
+        !Sym(http, "sceHttpSendRequest", sendRequest) || !Sym(http, "sceHttpGetStatusCode", getStatus) ||
+        !Sym(http, "sceHttpReadData", readData) || !Sym(http, "sceHttpDeleteRequest", deleteRequest) ||
+        !Sym(http, "sceHttpDeleteConnection", deleteConnection) ||
+        !Sym(http, "sceHttpDeleteTemplate", deleteTemplate) ||
+        !Sym(http, "sceHttpSetResolveTimeOut", resolveTimeout) ||
+        !Sym(http, "sceHttpSetConnectTimeOut", connectTimeout) ||
+        !Sym(http, "sceHttpSetRecvTimeOut", receiveTimeout)) {
+        return -1;
+    }
+
+    int pool = -1, sslCtx = -1, httpCtx = -1, tmpl = -1, conn = -1, req = -1, total = -1;
+    do {
+        step = 3; code = pool = netPoolCreate("mksr_update", 32 * 1024, 0);
+        if (pool < 0) break;
+        step = 4; code = sslCtx = sslInit(256 * 1024);
+        if (sslCtx < 0) break;
+        step = 5; code = httpCtx = httpInit(pool, sslCtx, 128 * 1024);
+        if (httpCtx < 0) break;
+        step = 6; code = tmpl = createTemplate(httpCtx, "mksr/1.0", 2 /* HTTP 1.1 */, 1);
+        if (tmpl < 0) break;
+        resolveTimeout(tmpl, 8000000);
+        connectTimeout(tmpl, 8000000);
+        receiveTimeout(tmpl, 8000000);
+        step = 7; code = conn = createConnection(tmpl, url, false);
+        if (conn < 0) break;
+        step = 8; code = req = createRequest(conn, 0 /* GET */, url, 0);
+        if (req < 0) break;
+        step = 9; code = sendRequest(req, nullptr, 0);  // no network or certificate problems show here
+        if (code < 0) break;
+        int status = 0;
+        step = 10; code = getStatus(req, &status);
+        if (code < 0) break;
+        step = 11; code = status;
+        if (status != 200) break;
+        step = 12; code = total = readData(req, out, size - 1);
+        if (total >= 0) out[total] = '\0';
+    } while (false);
+
+    if (req >= 0) deleteRequest(req);
+    if (conn >= 0) deleteConnection(conn);
+    if (tmpl >= 0) deleteTemplate(tmpl);
+    if (httpCtx >= 0) httpTerm(httpCtx);
+    if (sslCtx >= 0) sslTerm(sslCtx);
+    if (pool >= 0) netPoolDestroy(pool);
+    return total;
+}
+
+// "1.02" -> 102
+int VersionNumber(const char* text) {
+    int major = 0, minor = 0;
+    if (std::sscanf(text, "%d.%d", &major, &minor) != 2) return -1;
+    return major * 100 + minor;
+}
+
+// Runs on its own thread so a slow network never freezes the game.
+void* UpdateThread(void*) {
+    static char body[64];
+    int step = 0, code = 0;
+    const int got = FetchText(kVersionUrl, body, sizeof(body), step, code);
+    const int latest = got > 0 ? VersionNumber(body) : -1;
+    if (latest < 0) {
+        std::snprintf(g_update_msg, sizeof(g_update_msg), "~y~Update check failed: %d / %08X",
+                      step, static_cast<unsigned>(code));
+    } else if (latest > VersionNumber(kVersion)) {
+        std::snprintf(g_update_msg, sizeof(g_update_msg), "~g~New update %d.%02d is available.",
+                      latest / 100, latest % 100);
+    } else {
+        std::snprintf(g_update_msg, sizeof(g_update_msg), "~b~mksr %s is up to date.", kVersion);
+    }
+    __atomic_store_n(&g_update_state, 2, __ATOMIC_RELEASE);
+    return nullptr;
+}
+
+void StartUpdateCheck() {
+    if (__atomic_load_n(&g_update_state, __ATOMIC_ACQUIRE) == 1) return;
+    g_update_state = 1;
+    static void* thread = nullptr;
+    if (MksrThreadCreate(&thread, nullptr, UpdateThread, nullptr, "mksr_update") != 0) g_update_state = 0;
+}
+
+void UpdateUpdater() {
+    static bool first = true;
+    if (first) { first = false; StartUpdateCheck(); }
+    if (__atomic_load_n(&g_update_state, __ATOMIC_ACQUIRE) != 2) return;
+    g_update_state = 0;
+    MenuUI::Toast(g_update_msg);
+}
+
 // Circle closes the menu, and the game also uses it for the cinematic camera.
 void BlockCinematicCamera() {
     static int hold = 0;
@@ -2827,6 +2979,7 @@ void BlockCinematicCamera() {
 
 void RenderSettingsMenu() {
     MenuUI::BeginFrame("mksr", "SETTINGS");
+    if (MenuUI::Option("Check for Update", "Needs an internet connection.")) StartUpdateCheck();
     MenuUI::Toggle("Help Messages", g_help, "Small instructions when you turn a script on.");
     auto& st = MenuUI::GetState();
 
@@ -2858,6 +3011,7 @@ void Tick() {
     UpdateTraffic();
     BlockCinematicCamera();
     UpdateHelp();
+    UpdateUpdater();
     UpdateSpawnKeyboard();
     UpdateDrone();
     UpdateTheft(ped);
