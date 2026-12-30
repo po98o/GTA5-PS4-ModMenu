@@ -858,6 +858,32 @@ void QueueVehicleSpawn(const char* model_name) {
     g_pending_veh_ticks = 0;
 }
 
+// ---- Spawn by typing the model name on the PS4 keyboard ----
+bool g_typing = false;
+
+void OpenSpawnKeyboard() {
+    Natives::Invoker::Invoke<void>(0xCFF30C6181F9B8BCULL, 1, "FMMC_KEY_TIP8", "", "", "", "", "", 30);  // DISPLAY_ONSCREEN_KEYBOARD
+    g_typing = true;
+    MenuUI::GetState().current_menu = MenuUI::SubmenuId::Closed;  // so typing does not move the menu
+}
+
+void UpdateSpawnKeyboard() {
+    if (!g_typing) return;
+    const int state = Natives::Invoker::Invoke<int>(0x66DA7155B68E7638ULL);  // UPDATE_ONSCREEN_KEYBOARD
+    if (state == 0) return;                                                  // still typing
+    g_typing = false;
+    if (state != 1) return;                                                  // cancelled
+    const char* typed = Natives::Invoker::Invoke<const char*>(0x43FB09E8020180EAULL);
+    if (!typed) return;
+    char name[32];
+    int n = 0;
+    for (; *typed && n < 31; ++typed) {
+        if (*typed != ' ') name[n++] = *typed;  // "Banshee " and "t 20" still work
+    }
+    name[n] = '\0';
+    if (n > 0) QueueVehicleSpawn(name);
+}
+
 void ProcessPendingVehicleSpawn() {
     if (!g_pending_veh_model) return;
 
@@ -1777,6 +1803,42 @@ void UpdateCameraLock(Natives::Vehicle) {
     Call(0x29F41DB9F1B4728AULL);  // SET_FOLLOW_CAM_IGNORE_ATTACH_PARENT_MOVEMENT_THIS_UPDATE
 }
 
+bool g_lights = false;    // headlights stay on, Right switches low / high
+
+// Tap Right: low / high beam. Hold Right: lights off (tap to bring them back).
+void UpdateHeadlights(Natives::Vehicle veh) {
+    static Natives::Vehicle last = 0;
+    static bool high = false, off = false;
+    static int held = 0;
+    if (!g_lights) {
+        if (last && ENTITY::DOES_ENTITY_EXIST(last)) {  // give the lights back to the game
+            Call(0xBA3C1A9AA7FD9616ULL, last, 0);
+            Call(0x2F12C305B28C6C59ULL, last, false);
+        }
+        last = 0;
+        high = off = false;
+        held = 0;
+        return;
+    }
+    last = veh;
+    PAD::DISABLE_CONTROL_ACTION(0, 74, true);  // the game's own headlight button
+    if (MenuUI::GetState().current_menu == MenuUI::SubmenuId::Closed) {
+        if (PAD::IS_DISABLED_CONTROL_PRESSED(0, 74)) {
+            if (held >= 0 && ++held >= 20) { off = true; held = -1; }  // about 0.7 s
+        } else {
+            if (held > 0) {
+                if (off) off = false;
+                else high = !high;
+            }
+            held = 0;
+        }
+    } else {
+        held = 0;
+    }
+    Call(0xBA3C1A9AA7FD9616ULL, veh, off ? 1 : 2);              // SET_VEHICLE_LIGHTS
+    Call(0x2F12C305B28C6C59ULL, veh, !off && high);             // SET_VEHICLE_FULLBEAM
+}
+
 // Hold L2 + R2 while stopped, then let go of L2.
 void UpdateLaunch(Natives::Vehicle veh) {
     static int armed = 0, boost = 0;
@@ -1838,6 +1900,7 @@ void ApplyScripts(Natives::Ped ped) {
     UpdateHazard(veh);
     UpdateLaunch(veh);
     UpdateCameraLock(veh);
+    UpdateHeadlights(veh);
     if (g_speedo) DrawSpeedometer(veh);
     if (g_speedo_fest) DrawFestSpeedometer(veh);
     // Shift drift: hold L1 to slide, keep R2 to carry the drift.
@@ -1967,45 +2030,53 @@ void UpdateFence(Natives::Ped ped, Natives::Vehicle veh) {
 // Hotwire rings: each stick fills its own ring by rotating.
 float g_ring[2], g_angle[2];
 
+// The CarTheftVI pictures (used with Casarm's permission), drawn with the game's smooth
+// circle sprite and game text so they stay sharp at any size.
 void DrawDisc(float cx, float cy, float r, int red, int green, int blue, int alpha) {
-    constexpr int kSlices = 12;
-    for (int i = 0; i < kSlices; ++i) {
-        const float dy = -r + (i + 0.5f) * (2.0f * r / kSlices);
-        GRAPHICS::DRAW_RECT(cx, cy + dy, 2.0f * __builtin_sqrtf(r * r - dy * dy) * 0.5625f,
-                            2.0f * r / kSlices, red, green, blue, alpha);
-    }
+    static const char* kDict = "mpinventory";
+    Call(0xD0D00ED689D6CA81ULL, kDict, false);  // REQUEST_STREAMED_TEXTURE_DICT
+    if (!Natives::Invoker::Invoke<bool>(0x38D063D8CF6D1967ULL, kDict)) return;
+    Call(0xFFA2B456A81EA1EBULL, kDict, "in_world_circle", cx, cy, 2.0f * r * 0.5625f, 2.0f * r,
+         0.0f, red, green, blue, alpha, false, 0);  // DRAW_SPRITE
 }
 
-// Shapes matching the CarTheftVI pictures (used with Casarm's permission).
-void DarkLetter(const char* text, float x, float y, float scale) {
-    HUD::SET_TEXT_FONT(4);
+void CentredLetter(const char* text, float x, float y, float scale) {
+    HUD::SET_TEXT_FONT(0);
     HUD::SET_TEXT_SCALE(scale, scale);
     HUD::SET_TEXT_COLOUR(30, 29, 34, 255);
+    Call(0xEAF65721ACB2FDFBULL, true);  // SET_TEXT_CENTRE
     HUD::BEGIN_TEXT_COMMAND_DISPLAY_TEXT("STRING");
     HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
     HUD::END_TEXT_COMMAND_DISPLAY_TEXT(x, y);
 }
 
-void DrawBadge(float x, float y, float r, const char* letter) {  // badge_L / badge_R / glyph
+void DrawBadge(float x, float y, float r, const char* letter) {  // badge_L / badge_R
     DrawDisc(x, y, r, 30, 29, 34, 255);
     DrawDisc(x, y, r * 0.84f, 250, 228, 240, 255);
-    DarkLetter(letter, x - r * 0.17f, y - r * 0.66f, r * 15.0f);
+    CentredLetter(letter, x, y - r * 0.62f, r * 13.0f);
 }
 
 void DrawAlarmIcon(float x, float y, float r) {
-    DrawDisc(x, y, r, 62, 55, 60, 245);
+    DrawDisc(x, y, r, 62, 55, 60, 255);
     DrawDisc(x, y, r * 0.63f, 227, 58, 66, 255);
-    GRAPHICS::DRAW_RECT(x, y - r * 0.12f, r * 0.09f, r * 0.45f, 255, 255, 255, 255);
-    GRAPHICS::DRAW_RECT(x, y + r * 0.28f, r * 0.09f, r * 0.14f, 255, 255, 255, 255);
+    GRAPHICS::DRAW_RECT(x, y - r * 0.10f, r * 0.08f, r * 0.42f, 255, 255, 255, 255);
+    DrawDisc(x, y + r * 0.30f, r * 0.08f, 255, 255, 255, 255);
 }
 
 void DrawKeyIcon(float x, float y, float r) {
-    DrawDisc(x, y, r, 62, 55, 60, 245);
-    DrawDisc(x - r * 0.2f, y, r * 0.26f, 227, 58, 66, 255);
-    DrawDisc(x - r * 0.2f, y, r * 0.11f, 62, 55, 60, 255);
-    GRAPHICS::DRAW_RECT(x + r * 0.12f, y, r * 0.34f, r * 0.14f, 227, 58, 66, 255);
-    GRAPHICS::DRAW_RECT(x + r * 0.14f, y + r * 0.15f, r * 0.05f, r * 0.18f, 227, 58, 66, 255);
-    GRAPHICS::DRAW_RECT(x + r * 0.25f, y + r * 0.15f, r * 0.05f, r * 0.18f, 227, 58, 66, 255);
+    DrawDisc(x, y, r, 62, 55, 60, 255);
+    DrawDisc(x - r * 0.22f, y, r * 0.26f, 227, 58, 66, 255);
+    DrawDisc(x - r * 0.22f, y, r * 0.11f, 62, 55, 60, 255);
+    GRAPHICS::DRAW_RECT(x + r * 0.13f, y, r * 0.34f, r * 0.14f, 227, 58, 66, 255);
+    GRAPHICS::DRAW_RECT(x + r * 0.16f, y + r * 0.15f, r * 0.05f, r * 0.18f, 227, 58, 66, 255);
+    GRAPHICS::DRAW_RECT(x + r * 0.26f, y + r * 0.15f, r * 0.05f, r * 0.18f, 227, 58, 66, 255);
+}
+
+void DrawSquareIcon(float x, float y, float r) {  // glyph_square
+    DrawDisc(x, y, r, 72, 71, 77, 255);
+    DrawDisc(x, y, r * 0.84f, 232, 231, 235, 255);
+    GRAPHICS::DRAW_RECT(x, y, r * 0.62f * 0.5625f, r * 0.62f, 30, 29, 34, 255);
+    GRAPHICS::DRAW_RECT(x, y, r * 0.42f * 0.5625f, r * 0.42f, 232, 231, 235, 255);
 }
 
 // White ring that fills up; the L/R badge travels around it with the stick.
@@ -2036,7 +2107,7 @@ bool UpdateHotwire() {
         float d = __builtin_fabsf(angle - g_angle[k]);
         if (d > 3.14159f) d = 6.2831853f - d;
         g_angle[k] = angle;
-        if (d < 1.6f) g_ring[k] += d / 9.42f;  // one and a half turns
+        if (d < 1.6f) g_ring[k] += d / 15.7f;  // two and a half turns
         if (g_ring[k] > 1.0f) g_ring[k] = 1.0f;
     }
     DrawRing(0.42f, g_ring[0], Axis(30), Axis(31), "L");
@@ -2074,7 +2145,7 @@ void UpdateTheft(Natives::Ped ped) {
     static Natives::Vehicle rolled = 0;
     if (veh != rolled) {
         rolled = veh;
-        if (Rand(1, 100) <= (Tier(veh) == 0 ? 15 : Tier(veh) == 1 ? 5 : 0)) {
+        if (Rand(1, 100) <= (Tier(veh) == 0 ? 6 : 0)) {
             Call(0x0B74F181ADFC39BFULL, veh, 1);
             MarkFree(veh);
             g_stolen = veh;
@@ -2092,7 +2163,32 @@ void UpdateTheft(Natives::Ped ped) {
     static int left = 0;  // frames left to finish the tool
     const int tier = Tier(veh);
     if (veh != target) { target = veh; left = 0; g_pick = 0; g_ring[0] = 0.0f; }
-    const bool smash = JustPressed(202);
+    // Circle: turn to the car, swing at the window, then the glass breaks.
+    static int swing = 0;
+    static bool swung = false;
+    static Natives::Vehicle swing_car = 0;
+    if (swing && swing_car != veh) swing = 0;
+    if (swing == 0 && JustPressed(202)) {
+        swing = 45;
+        swung = false;
+        swing_car = veh;
+        const Natives::Vector3 c = ENTITY::GET_ENTITY_COORDS(veh, true);
+        const float heading = __builtin_atan2f(-(c.x - p.x), c.y - p.y) * 57.2958f;
+        Call(0x5C96CEA06531AB03ULL, ped, heading);  // SET_ENTITY_HEADING
+    }
+    bool smash = false;
+    if (swing) {
+        const char* dict = "veh@break_in@0h@p_m_one@";
+        Call(0x80813AC549A1E8AEULL, dict);  // REQUEST_ANIM_DICT
+        if (!swung && Natives::Invoker::Invoke<bool>(0xE100DD4F82A51BDEULL, dict)) {
+            Call(0x10425721983AE158ULL, ped, dict, "low_force_entry_ds", 8.0f, -8.0f, 1300, 0, 0.0f,
+                 false, false, false);  // TASK_PLAY_ANIM
+            swung = true;
+        }
+        if (--swing > 12) return;  // wait for the hit
+        swing = 0;
+        smash = true;
+    }
     bool done = false;
     if (!smash) {
         const bool have = tier == 0 ? g_slim_jim : g_cloner;
@@ -2100,9 +2196,10 @@ void UpdateTheft(Natives::Ped ped) {
             TheftHud(kInfo[tier], 0.0f);
             if (tier == 2) DrawAlarmIcon(0.5f, 0.77f, 0.04f);
             else if (tier == 1) DrawKeyIcon(0.5f, 0.77f, 0.04f);
+            else DrawSquareIcon(0.5f, 0.77f, 0.035f);
             if (!JustPressed(203)) return;
             if (!have) { MenuUI::Toast("Buy this tool at a Los Santos Customs fence."); return; }
-            left = tier == 0 ? 360 : 450;  // 12 s slim jim, 15 s cloner
+            left = tier == 0 ? 300 : 360;  // 10 s slim jim, 12 s cloner
             g_pick = 0;
             g_ring[0] = 0.0f;
         }
@@ -2114,23 +2211,23 @@ void UpdateTheft(Natives::Ped ped) {
                 float d = __builtin_fabsf(angle - g_angle[0]);
                 if (d > 3.14159f) d = 6.2831853f - d;
                 g_angle[0] = angle;
-                if (d < 1.6f) g_ring[0] += d / 15.7f;
+                if (d < 1.6f) g_ring[0] += d / 18.85f;  // three turns
             }
             DrawRing(0.5f, g_ring[0], x, y, "L");
             TheftHud("Slim Jim: rotate left stick", g_ring[0]);
             done = g_ring[0] >= 1.0f;
         } else {  // Key Cloner: keep Square held
             g_pick = Pressed(203) ? g_pick + 1 : 0;
-            TheftHud("Cloning key: hold Square", g_pick / 180.0f);
+            TheftHud("Cloning key: hold Square", g_pick / 240.0f);
             DrawKeyIcon(0.5f, 0.5f, 0.07f);
-            done = g_pick >= 180;
+            done = g_pick >= 240;
         }
         if (!done) return;
     }
     if (smash) {
         Call(0x62DFD44586348C12ULL, veh, 0);
         RaiseAlarm(veh);
-    } else if (Rand(1, 100) <= 35) {
+    } else if (Rand(1, 100) <= 55) {
         RaiseAlarm(veh);  // someone saw you
     }
     Call(0x0B74F181ADFC39BFULL, veh, 1);
@@ -2156,6 +2253,7 @@ void RenderScriptsMenu() {
     MenuUI::Toggle("Car Jump", g_car_jump, "Press R3 to jump.");
     MenuUI::Toggle("Launch Control", g_launch, "Stopped: hold L2+R2, then release L2.");
     MenuUI::Toggle("Camera Lock (R1)", g_cam_lock, "Hold R1: the camera stops chasing the car.");
+    MenuUI::Toggle("Headlight Control", g_lights, "Right: low/high beam. Hold Right: off.");
     MenuUI::Toggle("Superman", g_superman, "On foot, press Circle to throw things.");
     MenuUI::EndFrame(nullptr);
 }
@@ -2254,6 +2352,7 @@ void RenderVehiclesMenu() {
 
 void RenderVehicleSpawner() {
     MenuUI::BeginFrame("mksr", "VEHICLE SPAWNER");
+    if (MenuUI::Option("Spawn by Name", "Type the car name, for example: adder")) OpenSpawnKeyboard();
     MenuUI::Toggle("Spawn Inside Vehicle", g_settings.spawn_inside);
     MenuUI::Toggle("Spawn Max Upgraded", g_settings.spawn_maxed);
     MenuUI::Toggle("Delete Previous Spawned", g_settings.delete_prev_veh);
@@ -2495,7 +2594,7 @@ int SavedList(Saved* out) {
         F(freeze_time), F(blackout),
 #undef F
         { "flames", &g_flames, nullptr }, { "drift", &g_drift, nullptr },
-        { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "launch", &g_launch, nullptr }, { "superman", &g_superman, nullptr }, { "help", &g_help, nullptr }, { "cam_lock", &g_cam_lock, nullptr }, { "speedo", &g_speedo, nullptr },
+        { "flame_x", &g_flame_on_x, nullptr }, { "car_jump", &g_car_jump, nullptr }, { "launch", &g_launch, nullptr }, { "superman", &g_superman, nullptr }, { "lights", &g_lights, nullptr }, { "help", &g_help, nullptr }, { "cam_lock", &g_cam_lock, nullptr }, { "speedo", &g_speedo, nullptr },
         { "speedo_fest", &g_speedo_fest, nullptr },
         { "car_theft", &g_theft, nullptr }, { "slim_jim", &g_slim_jim, nullptr }, { "cloner", &g_cloner, nullptr }, { "traffic", nullptr, &g_traffic }, { "language", nullptr, &m.language }, { "keybind", nullptr, &m.keybind_index },
         { "gravity", nullptr, &c.gravity_index }, { "timescale", nullptr, &c.timescale_index },
@@ -2660,6 +2759,7 @@ struct Help { const bool* on; const char* title; const char* lines[3]; };
 
 void UpdateHelp() {
     static const Help kHelp[] = {
+    { &g_lights, "ﺭﻮﻨﻟﺎﺑ ﻢﻜﺤﺘﻟﺍ", { "ﻲﻟﺎﻋ ﻭﺃ ﻂﺳﻭ ﺭﻮﻧ :ﻦﻴﻤﻴﻟﺍ ﻢﻬﺴﻟﺍ", "ﻲﻔﻄﻳ ﻦﻴﻤﻴﻟﺍ ﻢﻬﺴﻟﺍ ﻰﻠﻋ ﻖﻠﻋ", nullptr } },
     { &g_cam_lock, "ﺍﺮﻴﻣﺎﻜﻟﺍ ﺖﻴﺒﺜﺗ", { "R1 ﻰﻠﻋ ﺖﺒﺛ ﻂﺤﻔﺗ ﺖﻧﺃﻭ", "ﺓﺭﺎﻴﺴﻟﺍ ﻖﺤﻠﺗ ﺎﻣ ﺍﺮﻴﻣﺎﻜﻟﺍ", nullptr } },
     { &g_launch, "ﻢﻜﺤﺘﻟﺍ ﻕﻼﻃﺇ", { "R2 ﻭ L2 ﻰﻠﻋ ﺖﺒﺛ ﻒﻗﺍﻭ ﺖﻧﺃﻭ", "L2 ﻚﻓ ﺔﻟﺎﺳﺮﻟﺍ ﻊﻠﻄﺗ ﺎﻤﻟ", "ﻁﻮﻐﻀﻣ R2 ﻞﺧ" } },
     { &g_superman, "ﻥﺎﻣﺮﺑﻮﺳ", { "ﺓﺮﺋﺍﺩ ﻂﻐﺿﺍ ﻚﻠﺟﺭ ﻰﻠﻋ ﻲﺸﻤﺗ ﺖﻧﺃﻭ", "ﻚﻣﺍﺪﻗ ﻲﻠﻟﺍ ﺕﺍﺭﺎﻴﺴﻟﺍﻭ ﺱﺎﻨﻟﺍ ﺮﻴﻄﻳ", nullptr } },
@@ -2689,14 +2789,14 @@ void UpdateHelp() {
     }
     ready = true;
     if (!g_help || !shown || frame >= until) return;
-    // Small box at the very top of the screen, sized to the number of lines.
+    // Box in the top-left corner, sized to the number of lines.
     int count = 0;
     while (count < 3 && shown->lines[count]) ++count;
-    const float height = 0.030f + 0.022f * count;
-    GRAPHICS::DRAW_RECT(0.5f, 0.012f + height * 0.5f, 0.24f, height, 10, 10, 20, 170);
-    MenuUI::DrawText(shown->title, 0.5f, 0.014f, 0.28f, {170, 150, 255, 255}, 0, true, false);
+    const float height = 0.046f + 0.030f * count;
+    GRAPHICS::DRAW_RECT(0.162f, 0.020f + height * 0.5f, 0.30f, height, 10, 10, 20, 195);
+    MenuUI::DrawText(shown->title, 0.162f, 0.024f, 0.38f, {170, 150, 255, 255}, 0, true, false);
     for (int i = 0; i < count; ++i) {
-        MenuUI::DrawText(shown->lines[i], 0.5f, 0.040f + 0.022f * i, 0.23f, {235, 235, 235, 255}, 0, true, false);
+        MenuUI::DrawText(shown->lines[i], 0.162f, 0.060f + 0.030f * i, 0.31f, {240, 240, 240, 255}, 0, true, false);
     }
 }
 
@@ -2744,6 +2844,7 @@ void Tick() {
     UpdateTraffic();
     BlockCinematicCamera();
     UpdateHelp();
+    UpdateSpawnKeyboard();
     UpdateDrone();
     UpdateTheft(ped);
     ProcessPendingVehicleSpawn();
@@ -2799,6 +2900,7 @@ void ResetAll() {
     g_cruise = false;
     g_launch = false;
     g_cam_lock = false;
+    g_lights = false;
     g_help = true;
     g_superman = false;
     g_settings.god_mode = true;
